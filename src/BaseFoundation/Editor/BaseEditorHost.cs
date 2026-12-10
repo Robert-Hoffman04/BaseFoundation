@@ -37,6 +37,8 @@ namespace BaseFoundation.Editor
         public static bool Ready { get; private set; }
         public static Scene EditorScene { get; private set; }
         public static Transform Frame { get; private set; }
+        /// <summary>Invisible proxy root part representing the planet surface so separate parts can surface-attach to the planet as one craft.</summary>
+        public static Part PlanetRoot { get; private set; }
 
         /// <summary>
         /// Predicate returning true for parts that should appear in the base construction part list.
@@ -391,8 +393,10 @@ namespace BaseFoundation.Editor
                 CaptureFlightUi(saved);
                 FlightGui.Scan();
 
-                InputLockManager.SetControlLock(FlightLock, LockId);
                 FlightDriver.SetPause(true, false);
+                // FlightDriver.SetPause adds the "gamePause" lock which blocks all editor UI and camera mouse input; swap it for FlightLock.
+                InputLockManager.RemoveControlLock("gamePause");
+                InputLockManager.SetControlLock(FlightLock, LockId);
                 Time.timeScale = 1f;
                 WorldFreeze.Freeze();
                 HideFlightUi(saved);
@@ -414,17 +418,46 @@ namespace BaseFoundation.Editor
                     ApplicationLauncher.Ready = true;
 
                 SetUpSphCamera();
+                SpawnPlanetRoot();
                 CustomizeEditorUi();
 
                 Opening = false;
                 Ready = EditorLogic.fetch != null;
-                Log($"ready={Ready}, SPH={EditorDriver.editorFacility == EditorFacility.SPH}, partList={EditorPartList.Instance != null}");
+                Log($"ready={Ready}, SPH={EditorDriver.editorFacility == EditorFacility.SPH}, partList={EditorPartList.Instance != null}, planetRoot={PlanetRoot != null}");
+            }
+
+            private void SpawnPlanetRoot()
+            {
+                var el = EditorLogic.fetch;
+                if (el == null || Frame == null) return;
+                AvailablePart ap = PartLoader.getPartInfoByName("strutOcto") ?? PartLoader.LoadedPartsList.Find(p => p != null && p.partPrefab != null);
+                if (ap == null) return;
+                Part root = UnityEngine.Object.Instantiate(ap.partPrefab);
+                root.partInfo = ap;
+                root.name = "BaseFoundation_PlanetRoot";
+                root.gameObject.SetActive(true);
+                root.transform.SetPositionAndRotation(Frame.position, Frame.rotation);
+                foreach (var r in root.GetComponentsInChildren<Renderer>(true)) r.enabled = false;
+                foreach (var c in root.GetComponentsInChildren<Collider>(true)) c.enabled = false;
+                el.ship.Clear();
+                el.ship.Add(root);
+                el.ship.shipName = "Planetary Base";
+                PlanetRoot = root;
             }
 
             private void SetUpSphCamera()
             {
                 var ec = EditorCamera.Instance;
                 editorCam = EditorLogic.fetch != null ? EditorLogic.fetch.editorCamera : (ec != null ? ec.cam : null);
+                if (editorCam != null)
+                {
+                    var off = editorCam.GetComponent<CameraOffCenter>();
+                    if (off != null) off.enabled = false;
+                    editorCam.rect = new Rect(0, 0, 1, 1);
+                    editorCam.ResetProjectionMatrix();
+                    editorCam.enabled = false;
+                }
+                if (FlightCamera.fetch != null) FlightCamera.fetch.enabled = false;
                 if (ec != null)
                 {
                     var vab = ec.GetComponent<VABCamera>();
@@ -443,7 +476,6 @@ namespace BaseFoundation.Editor
                         sphCam.PlaceCamera(Vector3.up * 5f, 25f);
                     }
                 }
-                if (editorCam != null) editorCam.enabled = false;
             }
 
             private static readonly AccessTools.FieldRef<SPHCamera, Vector3> sphOffset =
@@ -512,10 +544,15 @@ namespace BaseFoundation.Editor
                 {
                     EditorDriver.editorFacility = saved.editorFacility;
                     ShowFlightUi(saved);
-                    if (FlightCamera.fetch != null && FlightCamera.fetch.mainCamera != null)
-                        FlightCamera.fetch.mainCamera.transform.SetPositionAndRotation(saved.camPos, saved.camRot);
+                    if (FlightCamera.fetch != null)
+                    {
+                        FlightCamera.fetch.enabled = true;
+                        if (FlightCamera.fetch.mainCamera != null)
+                            FlightCamera.fetch.mainCamera.transform.SetPositionAndRotation(saved.camPos, saved.camRot);
+                    }
                     saved = null;
                 }
+                PlanetRoot = null;
 
                 WorldFreeze.Thaw();
                 Hosting = false;

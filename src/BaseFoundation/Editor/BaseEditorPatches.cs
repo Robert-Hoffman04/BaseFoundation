@@ -289,10 +289,23 @@ namespace BaseFoundation.Editor
         [HarmonyPatch(typeof(GizmoRotate), nameof(GizmoRotate.SetCoordSystem))]
         private static class RotateCoord { private static void Postfix(GizmoRotate __instance) => AlignWorldGizmo(__instance, __instance.CoordSpace); }
 
+        // Protect the invisible PlanetRoot proxy from being picked up, deleted, or re-rooted.
+        [HarmonyPatch(typeof(EditorLogic), "pickPart")]
+        private static class LockPlanetRootPick
+        {
+            private static bool Prefix(Part p) => !Hosting || p == null || p != BaseEditorHost.PlanetRoot;
+        }
+
+        [HarmonyPatch(typeof(EditorLogic), "deletePart")]
+        private static class LockPlanetRootDelete
+        {
+            private static bool Prefix(Part p) => !Hosting || p == null || p != BaseEditorHost.PlanetRoot;
+        }
+
         /// <summary>
-        /// Planet surface attachment: when dragging the root part (or a standalone part not snapped to another part),
-        /// raycast against the planet's PQS terrain collider (layer 15) and place the part on the surface aligned to
-        /// the terrain normal (or local up if Shift is held).
+        /// Planet surface attachment: every part gets surface-attach capability in this mode, and when not snapped to
+        /// another placed part, raycasting against the planet's PQS terrain (layer 15) sets PlanetRoot as its potentialParent
+        /// (SRF_ATTACH) so separate buildings can be surface-attached to the planet as part of the same craft.
         /// </summary>
         [HarmonyPatch(typeof(EditorLogic), "dragOverPlane")]
         private static class PlanetSurfaceDrag
@@ -303,14 +316,18 @@ namespace BaseFoundation.Editor
             {
                 if (!Hosting || __instance == null) return;
                 Part sel = EditorLogic.SelectedPart;
-                if (sel == null) return;
-                // Only snap to terrain when placing the root part (or when not attached to another part).
-                if (EditorLogic.RootPart != null && sel != EditorLogic.RootPart && sel.potentialParent != null) return;
+                if (sel == null || sel == BaseEditorHost.PlanetRoot) return;
+
+                // Every part can surface-attach while in base construction mode.
+                sel.attachRules.allowSrfAttach = true;
+
+                // If stock EditorLogic already snapped this part to another placed part (not PlanetRoot), keep that snap.
+                if (sel.potentialParent != null && sel.potentialParent != BaseEditorHost.PlanetRoot) return;
 
                 Camera cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : Camera.main;
                 if (cam == null) return;
                 Ray ray = cam.ScreenPointToRay(Input.mousePosition);
-                if (!Physics.Raycast(ray, out RaycastHit hit, 2000f, TerrainMask)) return;
+                if (!Physics.Raycast(ray, out RaycastHit hit, 5000f, TerrainMask)) return;
 
                 // Align part's up (+Y) to the terrain normal (or local radial-up if Shift is held).
                 Vector3 up = (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) && BaseEditorHost.Frame != null
@@ -326,6 +343,13 @@ namespace BaseFoundation.Editor
                 // Offset along up by the part's bottom extent so its base sits on the terrain.
                 float bottomOffset = PartBottomExtent(sel);
                 sel.transform.SetPositionAndRotation(hit.point + up * bottomOffset, rot);
+
+                // Surface-attach to the invisible PlanetRoot so left-clicking places it as part of the same craft.
+                if (BaseEditorHost.PlanetRoot != null)
+                {
+                    sel.potentialParent = BaseEditorHost.PlanetRoot;
+                    sel.attachMode = AttachModes.SRF_ATTACH;
+                }
             }
 
             private static float PartBottomExtent(Part p)
