@@ -20,6 +20,7 @@ namespace BaseFoundationDev
             var go = new GameObject("BaseFoundation test");
             DontDestroyOnLoad(go);
             if (words[0] == "anchor") go.AddComponent<AnchorTest>();
+            else if (words[0] == "editor") go.AddComponent<EditorTest>();
             else Debug.Log("[BaseFoundationDev] unknown test " + words[0]);
         }
     }
