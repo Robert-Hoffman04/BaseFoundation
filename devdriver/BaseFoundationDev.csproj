@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Test-only addon for scripted in-game runs (tools/launch-test.sh). Never shipped in GameData/BaseFoundation. -->
+  <PropertyGroup>
+    <AssemblyName>BaseFoundationDev</AssemblyName>
+    <OutputType>Library</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../src/BaseFoundation/BaseFoundation.csproj" Private="false" />
+    <Reference Include="UnityEngine.ScreenCaptureModule"><HintPath>$(KSPManaged)/UnityEngine.ScreenCaptureModule.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

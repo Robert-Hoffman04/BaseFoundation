@@ -1,0 +1,36 @@
+# kspvfs instance for BaseFoundation's tests, installed by tools/launch-test.sh. Edit this template, not the copy.
+# Launched by path only: not in the launcher's instance list.
+game_root = "${DATA}/base" # read-only base: all writes go to state/
+state_dir = "${INSTANCE}/state"
+stock_folders = ["Squad", "SquadExpansion"]
+
+[launch]
+command = [
+  "~/.local/share/Steam/steamapps/common/Proton - Experimental/proton",
+  "run", "./KSP_x64.exe", "-popupwindow",
+]
+
+[launch.env]
+STEAM_COMPAT_CLIENT_INSTALL_PATH = "~/.local/share/Steam"
+STEAM_COMPAT_DATA_PATH = "${INSTANCE}/prefix"
+
+[[mappings]]
+source = "${MOD}/ModuleManager/4.3.0/content/ModuleManager.4.3.0.dll"
+target = "GameData/ModuleManager.4.3.0.dll"
+readonly = true
+
+[[mappings]]
+source = "${MOD}/Harmony2/2.2.1.0/content/GameData/000_Harmony"
+target = "GameData/000_Harmony"
+readonly = true
+
+# Both filled by tools/deploy.sh
+[[mappings]]
+source = "${INSTANCE}/../../deploy/GameData/BaseFoundation"
+target = "GameData/BaseFoundation"
+readonly = true
+
+[[mappings]]
+source = "${INSTANCE}/../../deploy/GameData/BaseFoundationDev"
+target = "GameData/BaseFoundationDev"
+readonly = true

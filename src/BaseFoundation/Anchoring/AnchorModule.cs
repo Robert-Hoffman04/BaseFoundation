@@ -7,11 +7,16 @@ namespace BaseFoundation.Anchoring
     /// <summary>
     /// Per-vessel anchor state. The anchor pose (root part lat/lon/alt + body-relative rotation) is persisted;
     /// the part layout relative to the root is captured in-session whenever the vessel is (re)anchored,
-    /// unpacked or modified. Each physics frame every part is placed from those values and kept kinematic.
+    /// unpacked or modified.
+    /// Kinematic rigidbodies don't move by themselves and KSP's floating origin shifts all vessels together, so parts
+    /// are only placed when something can have moved them: anchoring, coming off rails (KSP re-places landed vessels
+    /// for a few frames after unpacking), a vessel change, or a part found non-kinematic (KSP's Part.Unpack clears it).
     /// </summary>
     public class AnchorModule : VesselModule
     {
         const float AnchoredCrashTolerance = 1e9f;
+        /// <summary>Physics frames after unpacking/modification during which the pose is re-applied every frame.</summary>
+        const int SettleFrames = 25;
 
         public bool IsAnchored { get; private set; }
         public double Latitude { get; private set; }
@@ -30,8 +35,13 @@ namespace BaseFoundation.Anchoring
 
         readonly Dictionary<Part, PartState> parts = new Dictionary<Part, PartState>();
         bool layoutDirty = true;
+        int settleFrames;
+
+        /// <summary>How many times parts have been re-placed (for tests: should stay flat while nothing happens).</summary>
+        public int PinCount { get; private set; }
 
         public override Activation GetActivation() => Activation.LoadedVessels;
+        public override bool ShouldBeActive() => vessel != null && vessel.loaded;
 
         protected override void OnStart()
         {
@@ -47,7 +57,7 @@ namespace BaseFoundation.Anchoring
 
         void OnVesselModified(Vessel v)
         {
-            if (v == vessel) layoutDirty = true;
+            if (v == vessel) { layoutDirty = true; settleFrames = SettleFrames; }
         }
 
         internal void SetAnchor(double lat, double lon, double alt, Quaternion bodyRelRot)
@@ -56,6 +66,7 @@ namespace BaseFoundation.Anchoring
             if (IsAnchored) RestoreParts(); // re-capture layout from the current pose
             IsAnchored = true;
             layoutDirty = true;
+            settleFrames = 0;
             Enforce();
         }
 
@@ -64,16 +75,14 @@ namespace BaseFoundation.Anchoring
             if (!IsAnchored) return;
             IsAnchored = false;
             RestoreParts();
-            if (vessel != null) vessel.permanentGroundContact = false;
+            if (vessel != null)
+            {
+                vessel.permanentGroundContact = false;
+                vessel.Landed = false;
+            }
         }
 
         void FixedUpdate() => Enforce();
-
-        // Packed (on-rails) landed vessels are positioned by KSP in Update from lat/lon/alt; re-pin afterwards.
-        void LateUpdate()
-        {
-            if (IsAnchored && vessel != null && vessel.loaded) PinVesselState();
-        }
 
         void Enforce()
         {
@@ -81,8 +90,18 @@ namespace BaseFoundation.Anchoring
             PinVesselState();
             if (vessel.packed) return;
 
-            if (layoutDirty) CaptureLayout();
+            bool pin = false;
+            if (layoutDirty) { CaptureLayout(); pin = true; }
+            if (settleFrames > 0) { settleFrames--; pin = true; }
+            if (!pin)
+                foreach (var part in vessel.parts)
+                    if (part.rb != null && !part.rb.isKinematic) { pin = true; break; }
+            if (pin) Pin();
+        }
 
+        void Pin()
+        {
+            PinCount++;
             var body = vessel.mainBody;
             Vector3 rootPos = body.GetWorldSurfacePosition(Latitude, Longitude, Altitude);
             Quaternion rootRot = body.bodyTransform.rotation * BodyRelativeRotation;
@@ -99,7 +118,6 @@ namespace BaseFoundation.Anchoring
                 rb.position = pos;
                 rb.rotation = rot;
             }
-
             vessel.IgnoreGForces(2);
             vessel.IgnoreSpeed(2);
         }
@@ -149,6 +167,7 @@ namespace BaseFoundation.Anchoring
             var gone = new List<Part>();
             foreach (var kv in parts) if (!keep.Contains(kv.Key)) gone.Add(kv.Key);
             foreach (var p in gone) { RestorePart(p, parts[p]); parts.Remove(p); }
+            Debug.Log("[BaseFoundation] anchor " + vessel.vesselName + ": captured " + parts.Count + " parts");
         }
 
         void RestoreParts()
@@ -166,6 +185,7 @@ namespace BaseFoundation.Anchoring
             if (rb == null) return;
             rb.isKinematic = false; // only valid while unpacked; KSP re-manages this on pack/unpack
             rb.collisionDetectionMode = s.collisionMode;
+            rb.WakeUp();
         }
 
         protected override void OnSave(ConfigNode node)
@@ -197,6 +217,7 @@ namespace BaseFoundation.Anchoring
             Latitude = lat; Longitude = lon; Altitude = alt; BodyRelativeRotation = q;
             IsAnchored = true;
             layoutDirty = true;
+            Debug.Log("[BaseFoundation] anchor loaded from save: " + lat + ", " + lon + ", " + alt);
         }
     }
 }

@@ -11,3 +11,5 @@ ref-decomp/
 deploy/
 runs/
 dist/
+# test instances: state, prefixes and local paths
+/instances/
