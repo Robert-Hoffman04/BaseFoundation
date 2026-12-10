@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>BaseFoundation</AssemblyName>
+    <OutputType>Library</OutputType>
+    <RootNamespace>BaseFoundation</RootNamespace>
+    <Version>0.0.1</Version>
+  </PropertyGroup>
+  <Target Name="CopyToGameData" AfterTargets="Build">
+    <Copy SourceFiles="$(OutputPath)BaseFoundation.dll" DestinationFolder="$(MSBuildThisFileDirectory)../../GameData/BaseFoundation/Plugins" />
+  </Target>
+</Project>

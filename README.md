@@ -7,7 +7,16 @@ A Kerbal Space Program 1.12 mod for building planetary surface bases.
 - **Specialized large-scale base pieces** — habitats, workshops, storage, foundations, and connectors sized far beyond stock parts, designed for permanent ground installations.
 
 ## Status
-Early scaffolding — no code yet.
+Early development.
+- **Anchoring (internal):** `BaseFoundation.Anchoring.Anchor` pins a vessel's root part to a lat/lon/altitude
+  and orientation on a body. All parts become kinematic (no gravity, forces, joint flex, or impact damage) but keep
+  their colliders, so normal craft can drive on/collide with them. State persists in the save. Not player-facing.
+
+## Building
+`dotnet build src/BaseFoundation -c Release` (expects the KSP managed DLLs at `../KSPLauncher/graphical-launcher-test-v2/data/base`; override with `-p:KSPDIR=...`). Output is copied to `GameData/BaseFoundation/Plugins/`.
+
+## License
+[The Unlicense](LICENSE) (public domain).
 
 ## Layout
 - `src/BaseFoundation/` — C# plugin source (`net472`)
