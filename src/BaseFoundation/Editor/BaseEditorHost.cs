@@ -230,7 +230,8 @@ namespace BaseFoundation.Editor
             var el = EditorLogic.fetch;
             if (el != null)
             {
-                // Hide Crew, Actions, Cargo/Inventory mode tabs.
+                // Hide all mode tabs (Parts is always active; Crew, Actions, Cargo/Inventory are unused) and VAB/SPH switch.
+                HideButton(el.partPanelBtn);
                 HideButton(el.crewPanelBtn);
                 HideButton(el.actionPanelBtn);
                 HideButton(el.cargoPanelBtn);
@@ -371,10 +372,40 @@ namespace BaseFoundation.Editor
                     if (sphCam != null)
                     {
                         sphCam.enabled = true;
+                        // Remove stock hangar bounds so the camera can roam freely over the planet surface.
+                        sphCam.maxDisplaceX = 1e6f;
+                        sphCam.maxDisplaceZ = 1e6f;
+                        sphCam.minHeight = -1e6f;
+                        sphCam.maxHeight = 1e6f;
+                        sphCam.minDistance = 2f;
+                        sphCam.maxDistance = 5000f;
                         sphCam.PlaceCamera(Vector3.up * 5f, 25f);
                     }
                 }
                 if (editorCam != null) editorCam.enabled = false;
+            }
+
+            private static readonly AccessTools.FieldRef<SPHCamera, Vector3> sphOffset =
+                AccessTools.FieldRefAccess<SPHCamera, Vector3>("offset");
+
+            private void Update()
+            {
+                if (!Hosting || !Ready || sphCam == null) return;
+                // Arrow keys: Up/Down move perpendicular to the terrain (local up/down); Left/Right pan sideways.
+                float v = (Input.GetKey(KeyCode.UpArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.DownArrow) ? 1f : 0f);
+                float h = (Input.GetKey(KeyCode.RightArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.LeftArrow) ? 1f : 0f);
+                if (v != 0f || h != 0f)
+                {
+                    float speed = 25f * Time.unscaledDeltaTime;
+                    Vector3 off = sphOffset(sphCam);
+                    if (v != 0f) off.y += v * speed;
+                    if (h != 0f && editorCam != null)
+                    {
+                        Vector3 right = Vector3.ProjectOnPlane(ToEditor(editorCam.transform.right), Vector3.up);
+                        if (right.sqrMagnitude > 1e-6f) off += right.normalized * (h * speed);
+                    }
+                    sphOffset(sphCam) = off;
+                }
             }
 
             private void LateUpdate()

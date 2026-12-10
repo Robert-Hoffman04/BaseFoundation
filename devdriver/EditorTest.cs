@@ -37,6 +37,7 @@ namespace BaseFoundationDev
             var el = EditorLogic.fetch;
             Check(el != null, "EditorLogic.fetch is alive");
             Check(EditorDriver.editorFacility == EditorFacility.SPH, "editor is in SPH mode (" + EditorDriver.editorFacility + ")");
+            Check(el.partPanelBtn == null || !el.partPanelBtn.gameObject.activeInHierarchy, "Parts tab hidden");
             Check(el.crewPanelBtn == null || !el.crewPanelBtn.gameObject.activeInHierarchy, "Crew tab hidden");
             Check(el.actionPanelBtn == null || !el.actionPanelBtn.gameObject.activeInHierarchy, "Actions tab hidden");
             Check(el.cargoPanelBtn == null || !el.cargoPanelBtn.gameObject.activeInHierarchy, "Cargo/Inventory tab hidden");
