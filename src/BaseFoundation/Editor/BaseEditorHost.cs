@@ -271,6 +271,16 @@ namespace BaseFoundation.Editor
                 }
             }
 
+            // Hide the editor's StageManagerEditor(Clone) (bottom-right 0m/s / RESET widget), which lives under UIMasterController.
+            if (UIMasterController.Instance != null)
+            {
+                foreach (var t in UIMasterController.Instance.GetComponentsInChildren<Transform>(true))
+                {
+                    if (t.name.StartsWith("StageManagerEditor"))
+                        t.gameObject.SetActive(false);
+                }
+            }
+
             // Re-hide flight UI in case SetPause or scene load re-enabled any flight canvas/group (navball, altimeter).
             if (saved != null) HideFlightUi(saved);
 
