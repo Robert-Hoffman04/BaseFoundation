@@ -47,9 +47,12 @@ namespace BaseFoundationDev
             Check(!anyCostVisible, "CostWidget hidden");
             Check(EditorPartList.Instance != null, "EditorPartList active");
 
-            // Dismiss any first-run "What's new" popup so the screenshot is unobstructed.
+            // Dismiss any first-run "What's new" dialog (WhatsNewDialog / PopupDialog) so the screenshot is unobstructed.
             foreach (var d in Object.FindObjectsOfType<PopupDialog>())
                 if (d != null) d.Dismiss();
+            foreach (var mb in Object.FindObjectsOfType<MonoBehaviour>())
+                if (mb != null && mb.GetType().Name.Contains("WhatsNew")) Object.Destroy(mb.gameObject);
+            yield return null;
             yield return null;
 
             // Take a screenshot of the stripped-down in-flight editor UI.

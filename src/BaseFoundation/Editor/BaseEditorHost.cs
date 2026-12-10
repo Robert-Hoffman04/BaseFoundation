@@ -184,30 +184,39 @@ namespace BaseFoundation.Editor
             foreach (var g in s.flightUiObjects)
             {
                 if (g == null) continue;
-                var h = new HiddenUi { go = g, group = g.GetComponent<CanvasGroup>() };
-                if (h.group == null)
+                HiddenUi h = s.hiddenUi.Find(x => x.go == g);
+                if (h == null)
                 {
-                    h.group = g.AddComponent<CanvasGroup>();
-                    h.addedGroup = true;
-                    h.alpha = 1; h.blocks = true; h.interactable = true;
-                }
-                else
-                {
-                    h.alpha = h.group.alpha;
-                    h.blocks = h.group.blocksRaycasts;
-                    h.interactable = h.group.interactable;
+                    h = new HiddenUi { go = g, group = g.GetComponent<CanvasGroup>() };
+                    if (h.group == null)
+                    {
+                        h.group = g.AddComponent<CanvasGroup>();
+                        h.addedGroup = true;
+                        h.alpha = 1; h.blocks = true; h.interactable = true;
+                    }
+                    else
+                    {
+                        h.alpha = h.group.alpha;
+                        h.blocks = h.group.blocksRaycasts;
+                        h.interactable = h.group.interactable;
+                    }
+                    s.hiddenUi.Add(h);
                 }
                 h.group.alpha = 0;
                 h.group.blocksRaycasts = false;
                 h.group.interactable = false;
-                s.hiddenUi.Add(h);
             }
             foreach (var c in s.flightRootCanvases)
-                if (c != null && c.enabled) { c.enabled = false; s.hiddenRootCanvases.Add(c); }
+                if (c != null && c.enabled) { c.enabled = false; if (!s.hiddenRootCanvases.Contains(c)) s.hiddenRootCanvases.Add(c); }
+            // Also hide Flight's StageManager / NavBall / Altimeter root if on a separate canvas.
+            if (FlightUIModeController.Instance != null)
+                FlightUIModeController.Instance.gameObject.SetActive(false);
         }
 
         private static void ShowFlightUi(FlightState s)
         {
+            if (FlightUIModeController.Instance != null)
+                FlightUIModeController.Instance.gameObject.SetActive(true);
             foreach (var h in s.hiddenUi)
             {
                 if (h.group == null) continue;
@@ -248,18 +257,22 @@ namespace BaseFoundation.Editor
             foreach (var cw in UnityEngine.Object.FindObjectsOfType<CostWidget>())
                 if (cw != null) cw.gameObject.SetActive(false);
 
-            // Hide any StageManager UI panel in the editor scene.
+            // Hide any StageManager / DeltaV / Reset UI panel in the editor scene.
             if (EditorScene.IsValid())
             {
                 foreach (var root in EditorScene.GetRootGameObjects())
                 {
                     foreach (var t in root.GetComponentsInChildren<Transform>(true))
                     {
-                        if (t.name == "Staging" || t.name == "StageManager" || t.name == "PanelStaging")
+                        if (t.name == "Staging" || t.name == "StageManager" || t.name == "PanelStaging"
+                            || t.name == "StageReset" || t.name == "DeltaV" || t.name.Contains("Staging"))
                             t.gameObject.SetActive(false);
                     }
                 }
             }
+
+            // Re-hide flight UI in case SetPause or scene load re-enabled any flight canvas/group (navball, altimeter).
+            if (saved != null) HideFlightUi(saved);
 
             ApplyPartFilter();
         }
