@@ -253,9 +253,47 @@ namespace BaseFoundation.Editor
                 }
             }
 
-            // Hide CostWidget (funds/dollars).
+            // Hide CostWidget (funds/dollars) and its surrounding dark-grey panel container if separate.
             foreach (var cw in UnityEngine.Object.FindObjectsOfType<CostWidget>())
-                if (cw != null) cw.gameObject.SetActive(false);
+            {
+                if (cw == null) continue;
+                cw.gameObject.SetActive(false);
+                if (cw.transform.parent != null && cw.transform.parent.name.IndexOf("Cost", StringComparison.OrdinalIgnoreCase) >= 0)
+                    cw.transform.parent.gameObject.SetActive(false);
+            }
+
+            // Hide CoM / CoT / CoL overlay toggle buttons (bottom-left).
+            if (UIMasterController.Instance != null)
+            {
+                foreach (var t in UIMasterController.Instance.GetComponentsInChildren<Transform>(true))
+                {
+                    string n = t.name;
+                    if (n == "ToggleCoM" || n == "ToggleCoT" || n == "ToggleCoL"
+                        || n == "ButtonCoM" || n == "ButtonCoT" || n == "ButtonCoL"
+                        || n == "CoMButton" || n == "CoTButton" || n == "CoLButton"
+                        || n == "CostBackground" || n == "PanelFunds" || n == "FundsPanel")
+                        t.gameObject.SetActive(false);
+                }
+            }
+            foreach (var m in new Component[] { UnityEngine.Object.FindObjectOfType<EditorMarker_CoM>(),
+                UnityEngine.Object.FindObjectOfType<EditorMarker_CoT>(),
+                UnityEngine.Object.FindObjectOfType<EditorMarker_CoL>() })
+            {
+                if (m != null) m.gameObject.SetActive(false);
+            }
+            if (el != null)
+            {
+                // EditorLogic holds direct Button/Toggle refs for CoM/CoT/CoL via reflection if named differently.
+                foreach (var f in typeof(EditorLogic).GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+                {
+                    if (f.Name.IndexOf("CoM", StringComparison.OrdinalIgnoreCase) >= 0
+                        || f.Name.IndexOf("CoT", StringComparison.OrdinalIgnoreCase) >= 0
+                        || f.Name.IndexOf("CoL", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        if (f.GetValue(el) is Component c && c != null) c.gameObject.SetActive(false);
+                    }
+                }
+            }
 
             // Hide any StageManager / DeltaV / Reset UI panel in the editor scene.
             if (EditorScene.IsValid())
