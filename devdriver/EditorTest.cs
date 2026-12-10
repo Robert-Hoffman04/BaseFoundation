@@ -47,6 +47,11 @@ namespace BaseFoundationDev
             Check(!anyCostVisible, "CostWidget hidden");
             Check(EditorPartList.Instance != null, "EditorPartList active");
 
+            // Dismiss any first-run "What's new" popup so the screenshot is unobstructed.
+            foreach (var d in Object.FindObjectsOfType<PopupDialog>())
+                if (d != null) d.Dismiss();
+            yield return null;
+
             // Take a screenshot of the stripped-down in-flight editor UI.
             ScreenCapture.CaptureScreenshot(KSPUtil.ApplicationRootPath + "basefoundation-editor.png");
             yield return null; yield return null; yield return new WaitForSecondsRealtime(1);

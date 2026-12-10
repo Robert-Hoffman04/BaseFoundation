@@ -390,20 +390,18 @@ namespace BaseFoundation.Editor
 
             private void Update()
             {
-                if (!Hosting || !Ready || sphCam == null) return;
-                // Arrow keys: Up/Down move perpendicular to the terrain (local up/down); Left/Right pan sideways.
-                float v = (Input.GetKey(KeyCode.UpArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.DownArrow) ? 1f : 0f);
-                float h = (Input.GetKey(KeyCode.RightArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.LeftArrow) ? 1f : 0f);
-                if (v != 0f || h != 0f)
+                if (!Hosting || !Ready || sphCam == null || editorCam == null) return;
+                // Arrow keys: pan forward/back/left/right in the plane of the terrain (no elevation change).
+                float fwdInput = (Input.GetKey(KeyCode.UpArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.DownArrow) ? 1f : 0f);
+                float rightInput = (Input.GetKey(KeyCode.RightArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.LeftArrow) ? 1f : 0f);
+                if (fwdInput != 0f || rightInput != 0f)
                 {
                     float speed = 25f * Time.unscaledDeltaTime;
                     Vector3 off = sphOffset(sphCam);
-                    if (v != 0f) off.y += v * speed;
-                    if (h != 0f && editorCam != null)
-                    {
-                        Vector3 right = Vector3.ProjectOnPlane(ToEditor(editorCam.transform.right), Vector3.up);
-                        if (right.sqrMagnitude > 1e-6f) off += right.normalized * (h * speed);
-                    }
+                    Vector3 fwd = Vector3.ProjectOnPlane(ToEditor(editorCam.transform.forward), Vector3.up);
+                    Vector3 right = Vector3.ProjectOnPlane(ToEditor(editorCam.transform.right), Vector3.up);
+                    if (fwdInput != 0f && fwd.sqrMagnitude > 1e-6f) off += fwd.normalized * (fwdInput * speed);
+                    if (rightInput != 0f && right.sqrMagnitude > 1e-6f) off += right.normalized * (rightInput * speed);
                     sphOffset(sphCam) = off;
                 }
             }
