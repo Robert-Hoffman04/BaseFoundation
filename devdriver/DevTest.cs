@@ -21,6 +21,7 @@ namespace BaseFoundationDev
             DontDestroyOnLoad(go);
             if (words[0] == "anchor") go.AddComponent<AnchorTest>();
             else if (words[0] == "editor") go.AddComponent<EditorTest>();
+            else if (words[0] == "perf") go.AddComponent<PerfTest>();
             else Debug.Log("[BaseFoundationDev] unknown test " + words[0]);
         }
     }

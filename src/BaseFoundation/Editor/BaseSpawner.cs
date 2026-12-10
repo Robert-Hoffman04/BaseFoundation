@@ -9,7 +9,7 @@ namespace BaseFoundation.Editor
     /// Spawns a designed ShipConstruct into the Flight scene at a world-space pose using
     /// ShipConstruction.AssembleForLaunch and immediately anchors it.
     /// </summary>
-    internal static class BaseSpawner
+    public static class BaseSpawner
     {
         private static readonly MethodInfo assemble = typeof(ShipConstruction)
             .GetMethods(BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)

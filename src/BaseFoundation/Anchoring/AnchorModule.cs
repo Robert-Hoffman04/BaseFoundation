@@ -31,9 +31,11 @@ namespace BaseFoundation.Anchoring
             public Quaternion offRot;
             public float crashTolerance;
             public CollisionDetectionMode collisionMode;
+            public Part.DragModel dragModel;
         }
 
         readonly Dictionary<Part, PartState> parts = new Dictionary<Part, PartState>();
+        readonly List<Behaviour> disabledAero = new List<Behaviour>();
         bool layoutDirty = true;
         int settleFrames;
 
@@ -159,10 +161,14 @@ namespace BaseFoundation.Anchoring
                 {
                     s.crashTolerance = part.crashTolerance;
                     s.collisionMode = part.rb != null ? part.rb.collisionDetectionMode : CollisionDetectionMode.Discrete;
+                    s.dragModel = part.dragModel;
                     part.crashTolerance = AnchoredCrashTolerance; // impacts from other craft must not destroy it
+                    part.dragModel = Part.DragModel.NONE;         // skip stock aero/drag-cube work on stationary anchored parts
+                    DisableFarPartModules(part);
                 }
                 parts[part] = s;
             }
+            DisableFarVesselModules();
             // Parts that left the vessel (undocked/decoupled/destroyed): give them back their physics.
             var gone = new List<Part>();
             foreach (var kv in parts) if (!keep.Contains(kv.Key)) gone.Add(kv.Key);
@@ -174,6 +180,8 @@ namespace BaseFoundation.Anchoring
         {
             foreach (var kv in parts) RestorePart(kv.Key, kv.Value);
             parts.Clear();
+            foreach (var b in disabledAero) if (b != null) b.enabled = true;
+            disabledAero.Clear();
             layoutDirty = true;
         }
 
@@ -181,11 +189,42 @@ namespace BaseFoundation.Anchoring
         {
             if (p == null) return;
             p.crashTolerance = s.crashTolerance;
+            p.dragModel = s.dragModel;
             var rb = p.rb;
             if (rb == null) return;
             rb.isKinematic = false; // only valid while unpacked; KSP re-manages this on pack/unpack
             rb.collisionDetectionMode = s.collisionMode;
             rb.WakeUp();
+        }
+
+        void DisableFarVesselModules()
+        {
+            if (vessel == null || vessel.vesselModules == null) return;
+            foreach (var vm in vessel.vesselModules)
+            {
+                if (vm == null || !vm.enabled) continue;
+                var t = vm.GetType();
+                if (t.Name == "FARVesselAero" || (t.Namespace != null && t.Namespace.StartsWith("FerramAerospaceResearch")))
+                {
+                    vm.enabled = false;
+                    disabledAero.Add(vm);
+                }
+            }
+        }
+
+        void DisableFarPartModules(Part part)
+        {
+            if (part == null || part.Modules == null) return;
+            foreach (var pm in part.Modules)
+            {
+                if (pm == null || !pm.enabled) continue;
+                var t = pm.GetType();
+                if (t.Namespace != null && t.Namespace.StartsWith("FerramAerospaceResearch"))
+                {
+                    pm.enabled = false;
+                    disabledAero.Add(pm);
+                }
+            }
         }
 
         protected override void OnSave(ConfigNode node)

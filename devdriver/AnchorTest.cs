@@ -50,6 +50,15 @@ namespace BaseFoundationDev
             Check(baseV.parts.Count == 3, "base has its 3 parts (" + baseV.parts.Count + ")");
             CheckPose("after load", 0.05, 0.5);
             CheckKinematic("after load", true);
+            Check(baseV.parts.All(p => p.dragModel == Part.DragModel.NONE), "stock dragModel disabled while anchored");
+            var farVm = baseV.vesselModules.FirstOrDefault(vm => vm != null && vm.GetType().Name == "FARVesselAero");
+            if (farVm != null)
+            {
+                Check(!farVm.enabled, "FARVesselAero disabled while anchored");
+                bool anyFarPm = baseV.parts.SelectMany(p => p.Modules.Cast<PartModule>())
+                    .Any(pm => pm != null && pm.enabled && pm.GetType().Namespace != null && pm.GetType().Namespace.StartsWith("FerramAerospaceResearch"));
+                Check(!anyFarPm, "FAR PartModules disabled while anchored");
+            }
 
             // ---- holding still, and not re-placed while nothing happens ----
             yield return new WaitForSecondsRealtime(1); // past the unpack settle window
