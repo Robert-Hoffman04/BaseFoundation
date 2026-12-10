@@ -1,0 +1,9 @@
+TODO: LICENSE NOT CHOSEN YET
+
+No license has been stated for KSPShipyard (neither docs/PLAN.md nor README.md names one), so none
+has been picked on the author's behalf. Until a license is added here, all rights are reserved.
+
+Before any release: replace this file with the chosen license text, and update "license" in
+KSPShipyard.netkan to the matching CKAN license identifier.
+
+Note: the part models reuse stock KSP assets by reference (MODEL nodes); no stock files are copied.
