@@ -903,6 +903,32 @@ namespace BaseFoundation.Editor
         [HarmonyPatch(typeof(GizmoOffset), "Update")]
         private static class OffsetUpdate { private static bool Prefix() => GizmoUpdatePrefix(); }
 
+        /// <summary>
+        /// Children of PlanetRoot are placed anywhere on the planet surface (far from PlanetRoot's origin at 0,0,0).
+        /// Stock EditorLogic.onOffsetGizmoUpdate clamps offsets to within ~2.5 m of the parent part's bounds, which
+        /// snaps PlanetRoot children back toward (0,0,0) the instant you drag a GizmoOffset handle. Bypass the parent-bounds
+        /// clamp for PlanetRoot children so they translate smoothly 1:1 with the gizmo handle.
+        /// </summary>
+        [HarmonyPatch(typeof(EditorLogic), "onOffsetGizmoUpdate")]
+        private static class UnclampedPlanetRootOffset
+        {
+            private static readonly FieldInfo gizmoOffsetField = AccessTools.Field(typeof(EditorLogic), "gizmoOffset");
+
+            private static bool Prefix(EditorLogic __instance, Vector3 dPos)
+            {
+                if (!Hosting || __instance == null) return true;
+                Part sel = EditorLogic.SelectedPart;
+                if (sel == null || DesignSession.PlanetRoot == null || sel.parent != DesignSession.PlanetRoot) return true;
+                var gizmo = gizmoOffsetField?.GetValue(__instance) as GizmoOffset;
+                if (gizmo == null) return true;
+                sel.transform.position = gizmo.transform.position;
+                sel.orgPos = DesignSession.PlanetRoot.transform.InverseTransformPoint(sel.transform.position);
+                sel.attPos0 = sel.orgPos;
+                sel.attPos = Vector3.zero;
+                return false;
+            }
+        }
+
         [HarmonyPatch(typeof(GizmoRotate), nameof(GizmoRotate.Attach))]
         private static class RotateAttach { private static void Postfix(GizmoRotate __result) => AlignWorldGizmo(__result, __result != null ? __result.CoordSpace : Space.Self); }
 

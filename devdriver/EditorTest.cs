@@ -129,20 +129,29 @@ namespace BaseFoundationDev
             float hdg1 = sph != null ? sph.camHdg : 0f;
             Check(Mathf.Abs(hdg1 - hdg0) > 0.05f, "real right-drag orbited camera (hdg " + R(hdg0, 3) + " -> " + R(hdg1, 3) + ")");
 
-            // ---- 3. Real OS arrow-key panning relative to camera facing (no elevation or rotation change) ----
+            // ---- 3. Real OS arrow-key panning relative to camera facing (must STAY moved after release, no snap-back!) ----
             var cam = FlightCamera.fetch.mainCamera;
             Vector3 camPos0 = EditorHost.Frame.InverseTransformPoint(cam.transform.position);
             Vector3 camFwd0 = Vector3.ProjectOnPlane(EditorHost.Frame.InverseTransformDirection(cam.transform.forward), Vector3.up).normalized;
+            Vector3 camRight0 = Vector3.ProjectOnPlane(EditorHost.Frame.InverseTransformDirection(cam.transform.right), Vector3.up).normalized;
             float hdgBeforeKey = sph != null ? sph.camHdg : 0f;
             float pitchBeforeKey = sph != null ? sph.camPitch : 0f;
-            yield return OsKeyHold(VK_UP, 0.35f);
+            yield return OsKeyHold(VK_UP, 0.4f);
+            yield return new WaitForSecondsRealtime(0.6f); // MUST stay at new position, not snap back!
             Vector3 camPos1 = EditorHost.Frame.InverseTransformPoint(cam.transform.position);
             Vector3 deltaUp = camPos1 - camPos0;
             float fwdDot = Vector3.Dot(deltaUp, camFwd0);
-            Check(fwdDot > 1.0f, "real UpArrow moved camera forward along facing (" + R(fwdDot, 2) + " m)");
-            Check(Mathf.Abs(deltaUp.y) < 0.2f, "real UpArrow kept elevation constant (dy=" + R(deltaUp.y, 3) + " m)");
+            Check(fwdDot > 2.0f, "real UpArrow moved camera forward AND stayed after release (" + R(fwdDot, 2) + " m)");
+            Check(Mathf.Abs(deltaUp.y) < 0.25f, "real UpArrow kept elevation constant (dy=" + R(deltaUp.y, 3) + " m)");
             Check(sph == null || (Mathf.Abs(sph.camHdg - hdgBeforeKey) < 0.01f && Mathf.Abs(sph.camPitch - pitchBeforeKey) < 0.01f),
                 "real UpArrow did not rotate camera");
+
+            yield return OsKeyHold(VK_RIGHT, 0.4f);
+            yield return new WaitForSecondsRealtime(0.6f); // MUST stay moved sideways!
+            Vector3 camPos2 = EditorHost.Frame.InverseTransformPoint(cam.transform.position);
+            Vector3 deltaRight = camPos2 - camPos1;
+            float rightDot = Vector3.Dot(deltaRight, camRight0);
+            Check(rightDot > 2.0f, "real RightArrow moved camera right along facing AND stayed (" + R(rightDot, 2) + " m)");
 
             // ---- 4. Real OS Q-key rotation + real left-click placement of 2 separate parts onto PlanetRoot ----
             AvailablePart ap = PartLoader.getPartInfoByName("Rockomax16.BW");
@@ -185,15 +194,19 @@ namespace BaseFoundationDev
                 var handle = offsetGizmo.GetComponentsInChildren<GizmoOffsetHandle>(true).FirstOrDefault(h => h != null && h.gameObject.activeInHierarchy);
                 if (handle != null)
                 {
+                    Vector3 axisWorld = handle.transform.forward.normalized;
                     Vector3 hScr = cam.WorldToScreenPoint(handle.transform.position);
-                    Vector3 hTip = cam.WorldToScreenPoint(handle.transform.position + handle.transform.forward * 2f);
+                    Vector3 hTip = cam.WorldToScreenPoint(handle.transform.position + axisWorld * 2f);
                     Vector2 dir = new Vector2(hTip.x - hScr.x, hTip.y - hScr.y);
                     if (dir.sqrMagnitude < 4f) dir = new Vector2(80f, 0f);
-                    else dir = dir.normalized * 120f;
+                    else dir = dir.normalized * 100f;
                     yield return OsDrag(hScr.x, hScr.y, hScr.x + dir.x, hScr.y + dir.y, right: false, steps: 16);
-                    yield return new WaitForSecondsRealtime(0.2f);
-                    float moved = (p1.transform.position - p1PosBeforeOffset).magnitude;
-                    Check(moved > 0.2f, "real drag on GizmoOffset handle moved part (" + R(moved, 2) + " m)");
+                    yield return new WaitForSecondsRealtime(0.4f);
+                    Vector3 moveVec = p1.transform.position - p1PosBeforeOffset;
+                    float moved = moveVec.magnitude;
+                    float axisAlign = moved > 1e-4f ? Mathf.Abs(Vector3.Dot(moveVec.normalized, axisWorld)) : 0f;
+                    Check(moved > 0.3f && moved < 6.0f, "real drag on GizmoOffset moved smoothly without snapping to origin (" + R(moved, 2) + " m)");
+                    Check(axisAlign > 0.7f, "GizmoOffset moved along dragged arrow axis (align=" + R(axisAlign, 2) + ")");
                     p1Screen = cam.WorldToScreenPoint(p1.transform.position);
                 }
             }

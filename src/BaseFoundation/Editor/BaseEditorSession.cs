@@ -92,6 +92,8 @@ namespace BaseFoundation.Editor
         private static EditorPartListFilter<AvailablePart> activePartFilter;
         private static readonly AccessTools.FieldRef<SPHCamera, Vector3> sphOffset =
             AccessTools.FieldRefAccess<SPHCamera, Vector3>("offset");
+        private static readonly AccessTools.FieldRef<SPHCamera, Vector3> sphEndPos =
+            AccessTools.FieldRefAccess<SPHCamera, Vector3>("endPos");
         private static readonly AccessTools.FieldRef<SPHCamera, GameObject> sphPivot =
             AccessTools.FieldRefAccess<SPHCamera, GameObject>("pivot");
         private static readonly FieldInfo elSelectedPart = AccessTools.Field(typeof(EditorLogic), "selectedPart");
@@ -323,6 +325,7 @@ namespace BaseFoundation.Editor
                     if (fwdInput != 0f && fwd.sqrMagnitude > 1e-6f) delta += fwd.normalized * (fwdInput * speed);
                     if (rightInput != 0f && right.sqrMagnitude > 1e-6f) delta += right.normalized * (rightInput * speed);
                     delta.y = 0f;
+                    sphEndPos(sph) += delta;
                     sphOffset(sph) += delta;
                     var pv = sphPivot(sph);
                     if (pv != null)
