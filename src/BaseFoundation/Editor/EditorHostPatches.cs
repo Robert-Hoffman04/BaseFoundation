@@ -177,8 +177,24 @@ namespace BaseFoundation.Editor
         [HarmonyPatch(typeof(SPHCamera), "Update")]  // SPHCamera updates its pivot inline in Update
         private static class SphFrame
         {
-            private static void Prefix(SPHCamera __instance) => CameraFrame.Before(CameraFrame.sphPivot(__instance));
-            private static void Postfix(SPHCamera __instance) => CameraFrame.After(CameraFrame.sphPivot(__instance));
+            private static void Prefix(SPHCamera __instance, out Vector3 __state)
+            {
+                __state = new Vector3(__instance.camHdg, __instance.camPitch, __instance.scrollHeight);
+                CameraFrame.Before(CameraFrame.sphPivot(__instance));
+            }
+
+            private static void Postfix(SPHCamera __instance, Vector3 __state)
+            {
+                // Arrow keys pan in the terrain plane (DesignSession.Update), so don't let SPHCamera rotate or change height on arrow keys.
+                if (Hosting && (Input.GetKey(KeyCode.UpArrow) || Input.GetKey(KeyCode.DownArrow)
+                    || Input.GetKey(KeyCode.LeftArrow) || Input.GetKey(KeyCode.RightArrow)))
+                {
+                    __instance.camHdg = __state.x;
+                    __instance.camPitch = __state.y;
+                    __instance.scrollHeight = __state.z;
+                }
+                CameraFrame.After(CameraFrame.sphPivot(__instance));
+            }
         }
 
         /// <summary>

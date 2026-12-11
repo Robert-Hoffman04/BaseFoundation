@@ -92,12 +92,16 @@ namespace BaseFoundation.Editor
         private static EditorPartListFilter<AvailablePart> activePartFilter;
         private static readonly AccessTools.FieldRef<SPHCamera, Vector3> sphOffset =
             AccessTools.FieldRefAccess<SPHCamera, Vector3>("offset");
+        private static readonly AccessTools.FieldRef<SPHCamera, GameObject> sphPivot =
+            AccessTools.FieldRefAccess<SPHCamera, GameObject>("pivot");
         private static readonly FieldInfo elSelectedPart = AccessTools.Field(typeof(EditorLogic), "selectedPart");
         private static readonly FieldInfo elFsm = AccessTools.Field(typeof(EditorLogic), "fsm");
 
         private bool hasTerrainSnap;
         private Vector3 terrainSnapPos;
         private Quaternion terrainSnapRot;
+        private Vector3 rightDownPos;
+        private bool rightDown;
 
         public void Init(ModuleShipyardPort port)
         {
@@ -293,6 +297,13 @@ namespace BaseFoundation.Editor
             var cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : Camera.main;
             if (sph != null && cam != null)
             {
+                // Keep hangar bounds permanently lifted (FitCameraToDesign may run after Init).
+                sph.maxDisplaceX = 1e6f;
+                sph.maxDisplaceZ = 1e6f;
+                sph.minHeight = -1e6f;
+                sph.maxHeight = 1e6f;
+                sph.maxDistance = 5000f;
+
                 float fwdInput = (Input.GetKey(KeyCode.UpArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.DownArrow) ? 1f : 0f);
                 float rightInput = (Input.GetKey(KeyCode.RightArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.LeftArrow) ? 1f : 0f);
                 if (fwdInput != 0f || rightInput != 0f)
@@ -300,17 +311,46 @@ namespace BaseFoundation.Editor
                     Vector3 fwd = Vector3.ProjectOnPlane(EditorHost.ToEditor(cam.transform.forward), Vector3.up);
                     Vector3 right = Vector3.ProjectOnPlane(EditorHost.ToEditor(cam.transform.right), Vector3.up);
                     float speed = 25f * Time.unscaledDeltaTime;
-                    Vector3 off = sphOffset(sph);
-                    if (fwdInput != 0f && fwd.sqrMagnitude > 1e-6f) off += fwd.normalized * (fwdInput * speed);
-                    if (rightInput != 0f && right.sqrMagnitude > 1e-6f) off += right.normalized * (rightInput * speed);
-                    sphOffset(sph) = off;
+                    Vector3 delta = Vector3.zero;
+                    if (fwdInput != 0f && fwd.sqrMagnitude > 1e-6f) delta += fwd.normalized * (fwdInput * speed);
+                    if (rightInput != 0f && right.sqrMagnitude > 1e-6f) delta += right.normalized * (rightInput * speed);
+                    delta.y = 0f;
+                    sphOffset(sph) += delta;
+                    var pv = sphPivot(sph);
+                    if (pv != null)
+                    {
+                        Vector3 ep = EditorHost.ToEditor(pv.transform.position) + delta;
+                        pv.transform.position = EditorHost.ToWorld(ep);
+                    }
                 }
             }
 
             bool overUi = UnityEngine.EventSystems.EventSystem.current != null
                 && UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject();
+
+            // Short right-click on a placed design part opens its PAW (without interfering with right-drag orbit).
+            if (Input.GetMouseButtonDown(1) && !overUi) { rightDown = true; rightDownPos = Input.mousePosition; }
+            if (Input.GetMouseButtonUp(1))
+            {
+                if (rightDown && !overUi && (Input.mousePosition - rightDownPos).sqrMagnitude < 25f)
+                    TryOpenPartActionWindow(cam);
+                rightDown = false;
+            }
+
             if (!overUi && hasTerrainSnap && Input.GetMouseButtonUp(0))
                 CommitPlanetSurfacePlacement();
+        }
+
+        private static readonly MethodInfo pawSelectPart = AccessTools.Method(typeof(UIPartActionController), "SelectPart",
+            new[] { typeof(Part), typeof(bool), typeof(bool) });
+
+        private static void TryOpenPartActionWindow(Camera cam)
+        {
+            if (cam == null || UIPartActionController.Instance == null || pawSelectPart == null) return;
+            if (!Physics.Raycast(cam.ScreenPointToRay(Input.mousePosition), out RaycastHit hit, 5000f, 1 << 0)) return;
+            Part p = hit.collider.GetComponentInParent<Part>();
+            if (p != null && p != PlanetRoot && p.vessel == null)
+                pawSelectPart.Invoke(UIPartActionController.Instance, new object[] { p, false, true });
         }
 
         private void LateUpdate()
@@ -323,8 +363,9 @@ namespace BaseFoundation.Editor
         {
             hasTerrainSnap = false;
             var el = EditorLogic.fetch;
+            if (el == null || el.EditorConstructionMode != ConstructionMode.Place) return;
             Part sel = EditorLogic.SelectedPart;
-            if (el == null || sel == null || sel == PlanetRoot || PlanetRoot == null) return;
+            if (sel == null || sel == PlanetRoot || PlanetRoot == null) return;
 
             sel.attachRules.allowSrfAttach = true;
             if (sel.potentialParent != null && sel.potentialParent != PlanetRoot) return;
@@ -360,8 +401,9 @@ namespace BaseFoundation.Editor
         private void CommitPlanetSurfacePlacement()
         {
             var el = EditorLogic.fetch;
+            if (el == null || el.EditorConstructionMode != ConstructionMode.Place) return;
             Part sel = EditorLogic.SelectedPart;
-            if (el == null || sel == null || sel == PlanetRoot || PlanetRoot == null) return;
+            if (sel == null || sel == PlanetRoot || PlanetRoot == null) return;
             if (sel.potentialParent != null && sel.potentialParent != PlanetRoot) return;
 
             sel.transform.SetPositionAndRotation(terrainSnapPos, terrainSnapRot);
@@ -372,6 +414,12 @@ namespace BaseFoundation.Editor
             sel.orgRot = Quaternion.Inverse(PlanetRoot.transform.rotation) * terrainSnapRot;
             if (!PlanetRoot.children.Contains(sel)) PlanetRoot.children.Add(sel);
             if (!el.ship.Parts.Contains(sel)) el.ship.Add(sel);
+            if (sel.gameObject.layer == 2) sel.gameObject.layer = 0;
+            foreach (var c in sel.GetComponentsInChildren<Collider>(true))
+            {
+                c.enabled = true;
+                if (c.gameObject.layer == 2) c.gameObject.layer = 0;
+            }
             sel.SetHighlightDefault();
             sel.SetOpacity(1f);
             elSelectedPart?.SetValue(el, null);
