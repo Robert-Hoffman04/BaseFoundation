@@ -177,7 +177,25 @@ namespace BaseFoundationDev
             yield return OsClick(Screen.width * 0.72f, Screen.height * 0.45f, right: false);
             yield return new WaitForSecondsRealtime(0.3f);
             Check(EditorLogic.SelectedPart == null && p2 != null && p2.parent == DesignSession.PlanetRoot, "real click placed part 2 separately on PlanetRoot");
-            Check(el.ship.Parts.Count == 3, "craft has PlanetRoot + 2 separate parts (" + el.ship.Parts.Count + ")");
+
+            // ---- 4b. Real stack-node snapping: snap upright part 3 onto upright part 2's top stack node! ----
+            el.SpawnPart(ap);
+            yield return null; yield return null;
+            Part p3 = EditorLogic.SelectedPart;
+            var topNode = p2.FindAttachNode("top");
+            Vector3 topWorld = p2.transform.TransformPoint(topNode != null ? topNode.position : Vector3.up * 0.94f);
+            // Offset cursor up by p3's half-height so p3's bottom node aligns with p2's top node.
+            var botNode = p3.FindAttachNode("bottom");
+            float halfH = botNode != null ? Mathf.Abs(botNode.position.y) : 0.94f;
+            Vector3 targetCenter = topWorld + p2.transform.up * halfH;
+            Vector3 topScreen = cam.WorldToScreenPoint(targetCenter);
+            MoveMouseUnity(topScreen.x, topScreen.y);
+            yield return new WaitForSecondsRealtime(0.25f);
+            yield return OsClick(topScreen.x, topScreen.y, right: false);
+            yield return new WaitForSecondsRealtime(0.3f);
+            Check(EditorLogic.SelectedPart == null && p3 != null && p3.parent == p2, "real click snapped part 3 onto part 2 (parent=" + (p3?.parent?.name ?? "null") + ")");
+            Check(p3 != null && p3.attachMode == AttachModes.STACK, "part 3 attached via STACK node (" + (p3 != null ? p3.attachMode.ToString() : "null") + ")");
+            Check(el.ship.Parts.Count == 4, "craft has PlanetRoot + 3 parts (" + el.ship.Parts.Count + ")");
 
             // ---- 5. Real OS '2' key (Offset gizmo) + click on part 1 + REAL DRAG on gizmo handle! ----
             yield return OsKeyTap(VK_2);
@@ -240,7 +258,7 @@ namespace BaseFoundationDev
             Check(spawned != null && FlightGlobals.Vessels.Count == beforeCount + 1, "launched new base vessel");
             if (spawned != null)
             {
-                Check(spawned.parts.Count == 3, "spawned base has all 3 parts (" + spawned.parts.Count + ")");
+                Check(spawned.parts.Count == 4, "spawned base has all 4 parts (" + spawned.parts.Count + ")");
                 Check(Anchor.IsAnchored(spawned), "spawned base is anchored");
                 Check(spawned.parts.All(p => p.rb != null && p.rb.isKinematic), "all spawned parts kinematic");
             }

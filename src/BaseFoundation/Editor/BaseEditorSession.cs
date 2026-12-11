@@ -98,6 +98,27 @@ namespace BaseFoundation.Editor
             AccessTools.FieldRefAccess<SPHCamera, GameObject>("pivot");
         private static readonly FieldInfo elSelectedPart = AccessTools.Field(typeof(EditorLogic), "selectedPart");
         private static readonly FieldInfo elFsm = AccessTools.Field(typeof(EditorLogic), "fsm");
+        private static readonly FieldInfo elAttachment = AccessTools.Field(typeof(EditorLogic), "attachment");
+        private static readonly MethodInfo elCenterDragPlane = AccessTools.Method(typeof(EditorLogic), "CenterDragPlane", new[] { typeof(Vector3) });
+        private static readonly Type attType = AccessTools.TypeByName("Attachment");
+        private static readonly FieldInfo attPotentialParent = attType != null ? AccessTools.Field(attType, "potentialParent") : null;
+        private static readonly FieldInfo attPossible = attType != null ? AccessTools.Field(attType, "possible") : null;
+
+        private static bool StockHasPartSnap(EditorLogic el, Part sel)
+        {
+            if (sel != null && sel.potentialParent != null && sel.potentialParent != PlanetRoot) return true;
+            if (el != null && elAttachment != null)
+            {
+                object att = elAttachment.GetValue(el);
+                if (att != null)
+                {
+                    var pp = attPotentialParent?.GetValue(att) as Part;
+                    if (pp != null && pp != PlanetRoot) return true;
+                    if (attPossible != null && (bool)attPossible.GetValue(att)) return true;
+                }
+            }
+            return false;
+        }
 
         private bool hasTerrainSnap;
         private Vector3 terrainSnapPos;
@@ -379,14 +400,56 @@ namespace BaseFoundation.Editor
             if (sel == null || sel == PlanetRoot || PlanetRoot == null) return;
 
             sel.attachRules.allowSrfAttach = true;
-            if (sel.potentialParent != null && sel.potentialParent != PlanetRoot) return;
+            if (StockHasPartSnap(el, sel)) return;
             bool overUi = UnityEngine.EventSystems.EventSystem.current != null
                 && UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject();
             if (overUi) return;
 
             Camera cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : Camera.main;
             if (cam == null) return;
-            if (!Physics.Raycast(cam.ScreenPointToRay(Input.mousePosition), out RaycastHit hit, 5000f, 1 << 15)) return;
+
+            // Check if the mouse cursor is near any open stack AttachNode on a placed part.
+            // If so, center EditorLogic's drag plane on that node and yield so stock EditorLogic snaps it natively!
+            Vector2 mouse = Input.mousePosition;
+            float bestNodePx = 55f;
+            Vector3 bestNodeWorld = Vector3.zero;
+            bool nearOpenNode = false;
+            foreach (var target in el.ship.Parts)
+            {
+                if (target == null || target == PlanetRoot || target == sel || target.attachNodes == null) continue;
+                foreach (var node in target.attachNodes)
+                {
+                    if (node == null || node.attachedPart != null) continue;
+                    Vector3 nw = target.transform.TransformPoint(node.position);
+                    Vector3 sp = cam.WorldToScreenPoint(nw);
+                    if (sp.z <= 0f) continue;
+                    float px = Vector2.Distance(mouse, new Vector2(sp.x, sp.y));
+                    if (px < bestNodePx)
+                    {
+                        bestNodePx = px;
+                        bestNodeWorld = nw;
+                        nearOpenNode = true;
+                    }
+                }
+            }
+            if (nearOpenNode)
+            {
+                elCenterDragPlane?.Invoke(el, new object[] { bestNodeWorld });
+                return;
+            }
+
+            Ray ray = cam.ScreenPointToRay(Input.mousePosition);
+            // If the cursor is over any placed design part, center drag plane on it and let stock EditorLogic handle stack/surface snapping.
+            if (Physics.Raycast(ray, out RaycastHit partHit, 5000f, 1 << 0))
+            {
+                Part hitPart = partHit.collider.GetComponentInParent<Part>();
+                if (hitPart != null && hitPart != sel && hitPart != PlanetRoot && hitPart.vessel == null)
+                {
+                    elCenterDragPlane?.Invoke(el, new object[] { hitPart.transform.position });
+                    return;
+                }
+            }
+            if (!Physics.Raycast(ray, out RaycastHit hit, 5000f, 1 << 15)) return;
 
             Vector3 up = (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) && EditorHost.Frame != null
                 ? EditorHost.Frame.up
@@ -415,7 +478,7 @@ namespace BaseFoundation.Editor
             if (el == null || el.EditorConstructionMode != ConstructionMode.Place) return;
             Part sel = EditorLogic.SelectedPart;
             if (sel == null || sel == PlanetRoot || PlanetRoot == null) return;
-            if (sel.potentialParent != null && sel.potentialParent != PlanetRoot) return;
+            if (StockHasPartSnap(el, sel)) return;
 
             sel.transform.SetPositionAndRotation(terrainSnapPos, terrainSnapRot);
             sel.transform.SetParent(PlanetRoot.transform, true);

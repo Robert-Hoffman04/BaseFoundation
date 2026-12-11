@@ -85,11 +85,8 @@ namespace BaseFoundation.Editor
                 {
                     bool sph = EditorDriver.editorFacility == EditorFacility.SPH;
                     el.symmetryMethod = sph ? SymmetryMethod.Mirror : SymmetryMethod.Radial;
-                    // The editor's world axes are the port frame's (up = the port's outward axis): new parts' default orientation and
-                    // the WASDQE rotation axes (EditorLogicBase.partRotationInputUpdate, relative to vesselRotation) are the VAB's/SPH's,
-                    // relative to the build port.
-                    var stock = sph ? Quaternion.Euler(90f, 0f, 0f) : Quaternion.identity;
-                    el.vesselRotation = EditorHost.Frame != null ? EditorHost.Frame.rotation * stock : stock;
+                    // Base buildings spawn upright in the local surface frame (+Y = up), even though camera is SPH.
+                    el.vesselRotation = EditorHost.Frame != null ? EditorHost.Frame.rotation : Quaternion.identity;
                 }
                 Log("EditorDriver.Start skipped (no save reload, no launch-site setup, no scenery wait)");
                 __result = Empty();
