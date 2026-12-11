@@ -37,6 +37,8 @@ namespace BaseFoundationDev
             var el = EditorLogic.fetch;
             Check(el != null, "EditorLogic.fetch is alive");
             Check(EditorDriver.editorFacility == EditorFacility.SPH, "editor is in SPH mode (" + EditorDriver.editorFacility + ")");
+            Check(InputLockManager.GetControlLock("gamePause") == ControlTypes.None, "gamePause input lock removed");
+            Check(BaseEditorHost.PlanetRoot != null && EditorLogic.RootPart == BaseEditorHost.PlanetRoot, "PlanetRoot is EditorLogic.RootPart");
             Check(el.partPanelBtn == null || !el.partPanelBtn.gameObject.activeInHierarchy, "Parts tab hidden");
             Check(el.crewPanelBtn == null || !el.crewPanelBtn.gameObject.activeInHierarchy, "Crew tab hidden");
             Check(el.actionPanelBtn == null || !el.actionPanelBtn.gameObject.activeInHierarchy, "Actions tab hidden");
@@ -59,15 +61,21 @@ namespace BaseFoundationDev
             ScreenCapture.CaptureScreenshot(KSPUtil.ApplicationRootPath + "basefoundation-editor.png");
             yield return null; yield return null; yield return new WaitForSecondsRealtime(1);
 
-            // Place a part in the editor and launch it as an anchored craft.
+            // Place a part in the editor, verify planet surface raycast/attach (allowSrfAttach + potentialParent == PlanetRoot), and launch it anchored.
             AvailablePart ap = PartLoader.getPartInfoByName("Rockomax16.BW");
             Check(ap != null, "found Rockomax16.BW part");
             el.SpawnPart(ap);
             yield return null;
-            Part part = EditorLogic.SelectedPart ?? EditorLogic.RootPart;
-            Check(part != null, "spawned part in editor");
+            yield return null;
+            Part part = EditorLogic.SelectedPart;
+            Check(part != null, "spawned part in editor on cursor (SelectedPart)");
             if (part != null)
             {
+                // Verify terrain raycast from the camera hits layer 15 (PQS terrain) and PlanetSurfaceDrag sets SRF_ATTACH to PlanetRoot.
+                Camera cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : Camera.main;
+                bool terrainHit = cam != null && Physics.Raycast(cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f)), out _, 5000f, 1 << 15);
+                Check(terrainHit, "camera center raycast hits planet terrain (layer 15)");
+                Check(part.attachRules.allowSrfAttach, "selected part has allowSrfAttach enabled");
                 part.transform.SetPositionAndRotation(BaseEditorHost.Frame.position + BaseEditorHost.Frame.up * 10f, BaseEditorHost.Frame.rotation);
                 if (!el.ship.Parts.Contains(part)) el.ship.Add(part);
             }

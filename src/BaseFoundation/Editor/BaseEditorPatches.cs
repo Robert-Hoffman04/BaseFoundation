@@ -116,29 +116,17 @@ namespace BaseFoundation.Editor
             }
         }
 
+        [HarmonyPatch(typeof(SPHCamera), "SetInitialCameraPosition")]
+        private static class SkipSphInitialCamera
+        {
+            private static bool Prefix() => !Hosting;
+        }
+
         [HarmonyPatch(typeof(SPHCamera), "Update")]
         private static class SphFrame
         {
-            internal static readonly AccessTools.FieldRef<SPHCamera, GameObject> sphPivot =
-                AccessTools.FieldRefAccess<SPHCamera, GameObject>("pivot");
-
-            private static void Prefix(SPHCamera __instance)
-            {
-                if (!Hosting || BaseEditorHost.Frame == null) return;
-                var pivot = sphPivot(__instance);
-                if (pivot == null) return;
-                var t = pivot.transform;
-                t.SetPositionAndRotation(BaseEditorHost.ToEditor(t.position), BaseEditorHost.ToEditor(t.rotation));
-            }
-
-            private static void Postfix(SPHCamera __instance)
-            {
-                if (!Hosting || BaseEditorHost.Frame == null) return;
-                var pivot = sphPivot(__instance);
-                if (pivot == null) return;
-                var t = pivot.transform;
-                t.SetPositionAndRotation(BaseEditorHost.ToWorld(t.position), BaseEditorHost.ToWorld(t.rotation));
-            }
+            // HostRunner drives the SPH camera directly (orbit, zoom, terrain-plane arrow pan) without hangar bounds.
+            private static bool Prefix() => !Hosting;
         }
 
         // Suppress duplicate singletons from the additive editor scene.
@@ -289,17 +277,21 @@ namespace BaseFoundation.Editor
         [HarmonyPatch(typeof(GizmoRotate), nameof(GizmoRotate.SetCoordSystem))]
         private static class RotateCoord { private static void Postfix(GizmoRotate __instance) => AlignWorldGizmo(__instance, __instance.CoordSpace); }
 
-        // Protect the invisible PlanetRoot proxy from being picked up, deleted, or re-rooted.
+        // Protect the invisible PlanetRoot proxy from being picked up or deleted.
         [HarmonyPatch(typeof(EditorLogic), "pickPart")]
         private static class LockPlanetRootPick
         {
-            private static bool Prefix(Part p) => !Hosting || p == null || p != BaseEditorHost.PlanetRoot;
+            private static void Postfix(ref Part __result)
+            {
+                if (Hosting && __result != null && __result == BaseEditorHost.PlanetRoot)
+                    __result = null;
+            }
         }
 
         [HarmonyPatch(typeof(EditorLogic), "deletePart")]
         private static class LockPlanetRootDelete
         {
-            private static bool Prefix(Part p) => !Hosting || p == null || p != BaseEditorHost.PlanetRoot;
+            private static bool Prefix(Part part) => !Hosting || part == null || part != BaseEditorHost.PlanetRoot;
         }
 
         /// <summary>

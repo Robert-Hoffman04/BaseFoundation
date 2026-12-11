@@ -369,8 +369,19 @@ namespace BaseFoundation.Editor
         private class HostRunner : MonoBehaviour
         {
             private Camera editorCam;
-            private SPHCamera sphCam;
             private float nextGuiScan;
+            // Self-contained unbounded SPH camera state in local surface frame (Frame space: +Y = up, +Z = north).
+            private Vector3 pivotLocal = new Vector3(0f, 2f, 0f);
+            private float yawDeg = 0f;
+            private float pitchDeg = 25f;
+            private float distance = 25f;
+            private Vector3 lastMousePos;
+            private bool orbiting, panning;
+
+            internal Vector3 PivotLocal => pivotLocal;
+            internal float YawDeg { get => yawDeg; set => yawDeg = value; }
+            internal float PitchDeg { get => pitchDeg; set => pitchDeg = Mathf.Clamp(value, -85f, 85f); }
+            internal float Distance { get => distance; set => distance = Mathf.Clamp(value, 2f, 5000f); }
 
             public IEnumerator OpenRoutine()
             {
@@ -401,8 +412,14 @@ namespace BaseFoundation.Editor
                 WorldFreeze.Freeze();
                 HideFlightUi(saved);
 
-                // Always SPH mode.
+                // Always SPH mode, starting from a tiny 1-part craft file so EditorLogic natively initializes st_idle with PlanetRoot.
                 EditorDriver.editorFacility = EditorFacility.SPH;
+                string rootCraftPath = WritePlanetRootCraft();
+                if (rootCraftPath != null)
+                {
+                    EditorDriver.StartupBehaviour = EditorDriver.StartupBehaviours.LOAD_FROM_FILE;
+                    EditorDriver.filePathToLoad = rootCraftPath;
+                }
 
                 bool launcherWasReady = ApplicationLauncher.Ready;
                 ApplicationLauncher.Ready = false;
@@ -410,7 +427,7 @@ namespace BaseFoundation.Editor
                 var op = SceneManager.LoadSceneAsync((int)GameScenes.EDITOR, LoadSceneMode.Additive);
                 while (!op.isDone) yield return null;
 
-                // Let EditorLogic.Start and SPHCamera.Start run.
+                // Let EditorLogic.Start run and load the PlanetRoot craft.
                 yield return null;
                 yield return null;
 
@@ -418,7 +435,7 @@ namespace BaseFoundation.Editor
                     ApplicationLauncher.Ready = true;
 
                 SetUpSphCamera();
-                SpawnPlanetRoot();
+                HidePlanetRoot();
                 CustomizeEditorUi();
 
                 Opening = false;
@@ -426,22 +443,55 @@ namespace BaseFoundation.Editor
                 Log($"ready={Ready}, SPH={EditorDriver.editorFacility == EditorFacility.SPH}, partList={EditorPartList.Instance != null}, planetRoot={PlanetRoot != null}");
             }
 
-            private void SpawnPlanetRoot()
+            private static string WritePlanetRootCraft()
+            {
+                try
+                {
+                    string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "BaseFoundation_PlanetRoot.craft");
+                    string craft =
+                        "ship = Planetary Base\n" +
+                        "version = 1.12.5\n" +
+                        "description = \n" +
+                        "type = SPH\n" +
+                        "size = 1,1,1\n" +
+                        "PART\n{\n" +
+                        "\tpart = strutOcto_4294000001\n" +
+                        "\tpartName = Part\n" +
+                        "\tpos = 0,0,0\n" +
+                        "\tattPos = 0,0,0\n" +
+                        "\tattPos0 = 0,0,0\n" +
+                        "\trot = 0,0,0,1\n" +
+                        "\tattRot = 0,0,0,1\n" +
+                        "\tattRot0 = 0,0,0,1\n" +
+                        "\tmir = 1,1,1\n" +
+                        "\tsymMethod = Mirror\n" +
+                        "\tistg = -1\n" +
+                        "\tresPri = 0\n" +
+                        "\tdst = 0\n" +
+                        "\tsqor = -1\n" +
+                        "\tsepI = -1\n" +
+                        "\tsidx = 0\n" +
+                        "\tattm = 0\n" +
+                        "\tsameVesselCollision = False\n" +
+                        "\tmodCost = 0\n" +
+                        "\tmodMass = 0\n" +
+                        "\tmodSize = 0,0,0\n" +
+                        "}\n";
+                    System.IO.File.WriteAllText(path, craft);
+                    return path;
+                }
+                catch (Exception e) { Log("WritePlanetRootCraft failed: " + e.Message); return null; }
+            }
+
+            private void HidePlanetRoot()
             {
                 var el = EditorLogic.fetch;
-                if (el == null || Frame == null) return;
-                AvailablePart ap = PartLoader.getPartInfoByName("strutOcto") ?? PartLoader.LoadedPartsList.Find(p => p != null && p.partPrefab != null);
-                if (ap == null) return;
-                Part root = UnityEngine.Object.Instantiate(ap.partPrefab);
-                root.partInfo = ap;
+                if (el == null || el.ship == null || el.ship.Parts.Count == 0 || Frame == null) return;
+                Part root = el.ship.Parts[0];
                 root.name = "BaseFoundation_PlanetRoot";
-                root.gameObject.SetActive(true);
                 root.transform.SetPositionAndRotation(Frame.position, Frame.rotation);
                 foreach (var r in root.GetComponentsInChildren<Renderer>(true)) r.enabled = false;
                 foreach (var c in root.GetComponentsInChildren<Collider>(true)) c.enabled = false;
-                el.ship.Clear();
-                el.ship.Add(root);
-                el.ship.shipName = "Planetary Base";
                 PlanetRoot = root;
             }
 
@@ -462,41 +512,87 @@ namespace BaseFoundation.Editor
                 {
                     var vab = ec.GetComponent<VABCamera>();
                     if (vab != null) vab.enabled = false;
-                    sphCam = ec.GetComponent<SPHCamera>();
-                    if (sphCam != null)
-                    {
-                        sphCam.enabled = true;
-                        // Remove stock hangar bounds so the camera can roam freely over the planet surface.
-                        sphCam.maxDisplaceX = 1e6f;
-                        sphCam.maxDisplaceZ = 1e6f;
-                        sphCam.minHeight = -1e6f;
-                        sphCam.maxHeight = 1e6f;
-                        sphCam.minDistance = 2f;
-                        sphCam.maxDistance = 5000f;
-                        sphCam.PlaceCamera(Vector3.up * 5f, 25f);
-                    }
+                    var sph = ec.GetComponent<SPHCamera>();
+                    if (sph != null) sph.enabled = false;
+                }
+                ApplyCameraPose();
+            }
+
+            internal void PanByKeys(float fwdInput, float rightInput, float dt)
+            {
+                // Always relative to the camera's current horizontal facing (yawDeg) in the terrain plane (y unchanged).
+                Quaternion yawRot = Quaternion.Euler(0f, yawDeg, 0f);
+                Vector3 fwd = yawRot * Vector3.forward;
+                Vector3 right = yawRot * Vector3.right;
+                float speed = Mathf.Max(10f, distance * 0.8f) * dt;
+                pivotLocal += (fwd * fwdInput + right * rightInput) * speed;
+            }
+
+            private void ApplyCameraPose()
+            {
+                if (Frame == null) return;
+                Quaternion localRot = Quaternion.Euler(pitchDeg, yawDeg, 0f);
+                Vector3 localPos = pivotLocal + localRot * new Vector3(0f, 0f, -distance);
+                Vector3 worldPos = ToWorld(localPos);
+                Quaternion worldRot = ToWorld(localRot);
+                if (editorCam != null)
+                    editorCam.transform.SetPositionAndRotation(worldPos, worldRot);
+                if (FlightCamera.fetch != null && FlightCamera.fetch.mainCamera != null)
+                {
+                    FlightCamera.fetch.mainCamera.transform.SetPositionAndRotation(worldPos, worldRot);
+                    if (editorCam != null) FlightCamera.fetch.mainCamera.fieldOfView = editorCam.fieldOfView;
                 }
             }
 
-            private static readonly AccessTools.FieldRef<SPHCamera, Vector3> sphOffset =
-                AccessTools.FieldRefAccess<SPHCamera, Vector3>("offset");
-
             private void Update()
             {
-                if (!Hosting || !Ready || sphCam == null || editorCam == null) return;
-                // Arrow keys: pan forward/back/left/right in the plane of the terrain (no elevation change).
+                if (!Hosting || !Ready) return;
+                bool overUi = UnityEngine.EventSystems.EventSystem.current != null
+                    && UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject();
+
+                // Right-click drag: orbit camera.
+                if (Input.GetMouseButtonDown(1) && !overUi) { orbiting = true; lastMousePos = Input.mousePosition; }
+                if (Input.GetMouseButtonUp(1)) orbiting = false;
+                if (orbiting)
+                {
+                    Vector3 delta = Input.mousePosition - lastMousePos;
+                    lastMousePos = Input.mousePosition;
+                    yawDeg += delta.x * 0.3f;
+                    pitchDeg = Mathf.Clamp(pitchDeg - delta.y * 0.3f, -85f, 85f);
+                }
+
+                // Middle-click drag: pan in terrain plane (or vertical with Shift).
+                if (Input.GetMouseButtonDown(2) && !overUi) { panning = true; lastMousePos = Input.mousePosition; }
+                if (Input.GetMouseButtonUp(2)) panning = false;
+                if (panning)
+                {
+                    Vector3 delta = Input.mousePosition - lastMousePos;
+                    lastMousePos = Input.mousePosition;
+                    float scale = distance * 0.002f;
+                    if (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift))
+                        pivotLocal.y -= delta.y * scale;
+                    else
+                    {
+                        Quaternion yawRot = Quaternion.Euler(0f, yawDeg, 0f);
+                        pivotLocal -= (yawRot * Vector3.right * delta.x + yawRot * Vector3.forward * delta.y) * scale;
+                    }
+                }
+
+                // Scroll wheel: zoom (when not hovering part list / UI).
+                if (!overUi)
+                {
+                    float scroll = Input.GetAxis("Mouse ScrollWheel");
+                    if (Mathf.Abs(scroll) > 1e-4f)
+                        distance = Mathf.Clamp(distance * (1f - scroll * 0.6f), 2f, 5000f);
+                }
+
+                // Arrow keys: pan forward/back/left/right in the terrain plane relative to camera facing.
                 float fwdInput = (Input.GetKey(KeyCode.UpArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.DownArrow) ? 1f : 0f);
                 float rightInput = (Input.GetKey(KeyCode.RightArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.LeftArrow) ? 1f : 0f);
                 if (fwdInput != 0f || rightInput != 0f)
-                {
-                    float speed = 25f * Time.unscaledDeltaTime;
-                    Vector3 off = sphOffset(sphCam);
-                    Vector3 fwd = Vector3.ProjectOnPlane(ToEditor(editorCam.transform.forward), Vector3.up);
-                    Vector3 right = Vector3.ProjectOnPlane(ToEditor(editorCam.transform.right), Vector3.up);
-                    if (fwdInput != 0f && fwd.sqrMagnitude > 1e-6f) off += fwd.normalized * (fwdInput * speed);
-                    if (rightInput != 0f && right.sqrMagnitude > 1e-6f) off += right.normalized * (rightInput * speed);
-                    sphOffset(sphCam) = off;
-                }
+                    PanByKeys(fwdInput, rightInput, Time.unscaledDeltaTime);
+
+                ApplyCameraPose();
             }
 
             private void LateUpdate()
@@ -508,13 +604,7 @@ namespace BaseFoundation.Editor
                     FlightGui.Scan();
                     nextGuiScan = Time.realtimeSinceStartup + 2f;
                 }
-                // Pose FlightCamera from the SPH editor camera so the live planet renders from the editor's viewpoint.
-                if (editorCam != null && FlightCamera.fetch != null && FlightCamera.fetch.mainCamera != null)
-                {
-                    var fc = FlightCamera.fetch;
-                    fc.mainCamera.transform.SetPositionAndRotation(editorCam.transform.position, editorCam.transform.rotation);
-                    fc.mainCamera.fieldOfView = editorCam.fieldOfView;
-                }
+                ApplyCameraPose();
             }
 
             public IEnumerator CloseRoutine(Action then)
