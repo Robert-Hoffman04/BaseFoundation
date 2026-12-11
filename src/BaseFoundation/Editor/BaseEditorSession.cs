@@ -452,7 +452,10 @@ namespace BaseFoundation.Editor
                 }
                 if (bestSelNode != null)
                 {
-                    // Align sel so bestSelNode sits flush on bestTargetNode and keep sel level with bestTarget!
+                    // Align sel's up-axis to bestTarget's up-axis so connected top decks are 100% coplanar even on slopes!
+                    Quaternion alignUp = Quaternion.FromToRotation(sel.transform.up, bestTarget.transform.up);
+                    Quaternion snappedRot = alignUp * sel.transform.rotation;
+                    sel.transform.rotation = snappedRot;
                     Vector3 selNodeWorldOffset = sel.transform.TransformVector(bestSelNode.position);
                     Vector3 snappedCenter = bestNodeWorld - selNodeWorldOffset;
                     sel.transform.position = snappedCenter;
@@ -461,7 +464,7 @@ namespace BaseFoundation.Editor
                     edgeSnapTargetNode = bestTargetNode;
                     edgeSnapSelNode = bestSelNode;
                     edgeSnapPos = snappedCenter;
-                    edgeSnapRot = sel.transform.rotation;
+                    edgeSnapRot = snappedRot;
                     hasEdgeSnap = true;
                 }
                 else
