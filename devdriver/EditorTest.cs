@@ -97,7 +97,8 @@ namespace BaseFoundationDev
             Part part = EditorLogic.SelectedPart;
             Check(part != null, "spawned part in editor on cursor (SelectedPart)");
 
-            // Move real OS cursor over the planet surface (center-right of screen, away from part list) and left-click!
+            // Rotate the held part 45 deg (as WASDQE does via attRotation), move real OS cursor over planet, and left-click!
+            if (part != null) part.attRotation = Quaternion.Euler(0f, 45f, 0f);
             yield return OsLeftClick(Screen.width * 0.65f, Screen.height * 0.45f);
             yield return new WaitForSecondsRealtime(0.5f);
 
@@ -107,7 +108,11 @@ namespace BaseFoundationDev
             {
                 Check(part.parent == BaseEditorHost.PlanetRoot, "placed part's parent is PlanetRoot");
                 Check(part.attachMode == AttachModes.SRF_ATTACH, "placed part is SRF_ATTACH (" + part.attachMode + ")");
+                float yaw = Quaternion.Angle(BaseEditorHost.PlanetRoot.transform.rotation, part.transform.rotation);
+                Check(Mathf.Abs(yaw - 45f) < 5f, "WASDQE rotation preserved on placement (" + R(yaw, 1) + " deg)");
             }
+            bool markerCamOk = Object.FindObjectsOfType<Camera>().Any(c => c != null && c.name == "markerCam" && c.enabled);
+            Check(markerCamOk, "editor gizmo markerCam active and synced");
             el.ship.shipName = "Test Anchored Base";
 
             int beforeCount = FlightGlobals.Vessels.Count;

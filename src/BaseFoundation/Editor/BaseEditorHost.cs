@@ -107,8 +107,8 @@ namespace BaseFoundation.Editor
                     if (l.name != "PartList Light") l.enabled = false;
                 foreach (var cam in root.GetComponentsInChildren<Camera>(true))
                 {
-                    // Keep UI and gizmo cameras; disable main editor scene cameras (flight cameras render the world).
-                    if (cam.name.Contains("UI") || cam.name.Contains("Gizmo") || cam.name.Contains("Part")) continue;
+                    // Keep UI, gizmo (markerCam), and part-list cameras; disable main editor scene cameras (flight cameras render the world).
+                    if (cam.name.Contains("UI") || cam.name.Contains("Gizmo") || cam.name.Contains("Part") || cam.name == "markerCam") continue;
                     cam.enabled = false;
                 }
             }
@@ -369,6 +369,8 @@ namespace BaseFoundation.Editor
         private class HostRunner : MonoBehaviour
         {
             private Camera editorCam;
+            private Camera markerCam;
+            private readonly List<Camera> hiddenMarkerCams = new List<Camera>();
             private float nextGuiScan;
             // Self-contained unbounded SPH camera state in local surface frame (Frame space: +Y = up, +Z = north).
             private Vector3 pivotLocal = new Vector3(0f, 2f, 0f);
@@ -377,6 +379,10 @@ namespace BaseFoundation.Editor
             private float distance = 25f;
             private Vector3 lastMousePos;
             private bool orbiting, panning;
+            // Cached terrain snap pose from LateUpdate so click placement matches the visible ghost 1:1.
+            private bool hasTerrainSnap;
+            private Vector3 terrainSnapPos;
+            private Quaternion terrainSnapRot;
 
             internal Vector3 PivotLocal => pivotLocal;
             internal float YawDeg { get => yawDeg; set => yawDeg = value; }
@@ -515,6 +521,33 @@ namespace BaseFoundation.Editor
                     var sph = ec.GetComponent<SPHCamera>();
                     if (sph != null) sph.enabled = false;
                 }
+
+                // Set up editor's gizmo camera (markerCam) so offset/rotate gizmo handles render and receive mouse events.
+                markerCam = null;
+                if (ec != null)
+                    foreach (var c in ec.GetComponentsInChildren<Camera>(true)) if (c.name == "markerCam") { markerCam = c; break; }
+                if (markerCam == null && EditorScene.IsValid())
+                    foreach (var root in EditorScene.GetRootGameObjects())
+                        foreach (var c in root.GetComponentsInChildren<Camera>(true)) if (c.name == "markerCam") { markerCam = c; break; }
+
+                hiddenMarkerCams.Clear();
+                foreach (var c in UnityEngine.Object.FindObjectsOfType<Camera>())
+                    if (c.enabled && c.name == "markerCam" && c.gameObject.scene != EditorScene && c != markerCam)
+                    { c.enabled = false; hiddenMarkerCams.Add(c); }
+
+                if (markerCam != null)
+                {
+                    markerCam.enabled = true;
+                    var off = markerCam.GetComponent<CameraOffCenter>();
+                    if (off != null) off.enabled = false;
+                    markerCam.rect = new Rect(0, 0, 1, 1);
+                    markerCam.ResetProjectionMatrix();
+                    float top = float.MinValue;
+                    if (FlightCamera.fetch != null)
+                        foreach (var c in FlightCamera.fetch.cameras) if (c != null) top = Mathf.Max(top, c.depth);
+                    if (top != float.MinValue && markerCam.depth <= top) markerCam.depth = top + 1;
+                }
+
                 ApplyCameraPose();
             }
 
@@ -539,8 +572,15 @@ namespace BaseFoundation.Editor
                     editorCam.transform.SetPositionAndRotation(worldPos, worldRot);
                 if (FlightCamera.fetch != null && FlightCamera.fetch.mainCamera != null)
                 {
-                    FlightCamera.fetch.mainCamera.transform.SetPositionAndRotation(worldPos, worldRot);
-                    if (editorCam != null) FlightCamera.fetch.mainCamera.fieldOfView = editorCam.fieldOfView;
+                    var wc = FlightCamera.fetch.mainCamera;
+                    wc.transform.SetPositionAndRotation(worldPos, worldRot);
+                    if (editorCam != null) wc.fieldOfView = editorCam.fieldOfView;
+                    if (markerCam != null)
+                    {
+                        markerCam.transform.SetPositionAndRotation(wc.transform.position, wc.transform.rotation);
+                        markerCam.fieldOfView = wc.fieldOfView;
+                        markerCam.aspect = wc.aspect;
+                    }
                 }
             }
 
@@ -593,14 +633,16 @@ namespace BaseFoundation.Editor
                     PanByKeys(fwdInput, rightInput, Time.unscaledDeltaTime);
 
                 ApplyCameraPose();
-                UpdatePlanetSurfacePlacement(overUi);
+                if (!overUi && hasTerrainSnap && Input.GetMouseButtonUp(0))
+                    CommitPlanetSurfacePlacement();
             }
 
             private static readonly FieldInfo elSelectedPart = AccessTools.Field(typeof(EditorLogic), "selectedPart");
             private static readonly FieldInfo elFsm = AccessTools.Field(typeof(EditorLogic), "fsm");
 
-            private void UpdatePlanetSurfacePlacement(bool overUi)
+            private void PositionGhostOnTerrain()
             {
+                hasTerrainSnap = false;
                 var el = EditorLogic.fetch;
                 Part sel = EditorLogic.SelectedPart;
                 if (el == null || sel == null || sel == PlanetRoot || PlanetRoot == null) return;
@@ -610,6 +652,8 @@ namespace BaseFoundation.Editor
 
                 // If stock EditorLogic already snapped to another placed part (not PlanetRoot), let stock handle it.
                 if (sel.potentialParent != null && sel.potentialParent != PlanetRoot) return;
+                bool overUi = UnityEngine.EventSystems.EventSystem.current != null
+                    && UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject();
                 if (overUi) return;
 
                 Camera cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : Camera.main;
@@ -617,15 +661,15 @@ namespace BaseFoundation.Editor
                 Ray ray = cam.ScreenPointToRay(Input.mousePosition);
                 if (!Physics.Raycast(ray, out RaycastHit hit, 5000f, 1 << 15)) return;
 
+                // Align base frame to terrain normal (or local radial-up if Shift is held), then compose WASDQE rotation (sel.attRotation).
                 Vector3 up = (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) && Frame != null
                     ? Frame.up
                     : hit.normal;
-                Vector3 fwd = Vector3.ProjectOnPlane(sel.transform.forward, up);
-                if (fwd.sqrMagnitude < 1e-6f && Frame != null)
-                    fwd = Vector3.ProjectOnPlane(Frame.forward, up);
-                if (fwd.sqrMagnitude < 1e-6f)
-                    fwd = Vector3.ProjectOnPlane(Vector3.forward, up);
-                Quaternion rot = Quaternion.LookRotation(fwd.normalized, up);
+                Vector3 refFwd = Frame != null ? Frame.forward : Vector3.forward;
+                Vector3 fwd = Vector3.ProjectOnPlane(refFwd, up);
+                if (fwd.sqrMagnitude < 1e-6f) fwd = Vector3.ProjectOnPlane(Vector3.right, up);
+                Quaternion surfaceBase = Quaternion.LookRotation(fwd.normalized, up);
+                Quaternion rot = surfaceBase * sel.attRotation;
 
                 float bottomOffset = 0f;
                 var bottom = sel.FindAttachNode("bottom");
@@ -634,23 +678,33 @@ namespace BaseFoundation.Editor
 
                 Vector3 pos = hit.point + up * bottomOffset;
                 sel.transform.SetPositionAndRotation(pos, rot);
+                terrainSnapPos = pos;
+                terrainSnapRot = rot;
+                hasTerrainSnap = true;
+            }
 
-                if (Input.GetMouseButtonUp(0))
-                {
-                    sel.transform.SetParent(PlanetRoot.transform, true);
-                    sel.parent = PlanetRoot;
-                    sel.attachMode = AttachModes.SRF_ATTACH;
-                    sel.orgPos = PlanetRoot.transform.InverseTransformPoint(pos);
-                    sel.orgRot = Quaternion.Inverse(PlanetRoot.transform.rotation) * rot;
-                    if (!PlanetRoot.children.Contains(sel)) PlanetRoot.children.Add(sel);
-                    if (!el.ship.Parts.Contains(sel)) el.ship.Add(sel);
-                    sel.SetHighlightDefault();
-                    sel.SetOpacity(1f);
-                    elSelectedPart?.SetValue(el, null);
-                    if (elFsm?.GetValue(el) is KerbalFSM fsm) fsm.StartFSM("st_idle");
-                    el.SetBackup();
-                    GameEvents.onEditorShipModified.Fire(el.ship);
-                }
+            private void CommitPlanetSurfacePlacement()
+            {
+                var el = EditorLogic.fetch;
+                Part sel = EditorLogic.SelectedPart;
+                if (el == null || sel == null || sel == PlanetRoot || PlanetRoot == null) return;
+                if (sel.potentialParent != null && sel.potentialParent != PlanetRoot) return;
+
+                sel.transform.SetPositionAndRotation(terrainSnapPos, terrainSnapRot);
+                sel.transform.SetParent(PlanetRoot.transform, true);
+                sel.parent = PlanetRoot;
+                sel.attachMode = AttachModes.SRF_ATTACH;
+                sel.orgPos = PlanetRoot.transform.InverseTransformPoint(terrainSnapPos);
+                sel.orgRot = Quaternion.Inverse(PlanetRoot.transform.rotation) * terrainSnapRot;
+                if (!PlanetRoot.children.Contains(sel)) PlanetRoot.children.Add(sel);
+                if (!el.ship.Parts.Contains(sel)) el.ship.Add(sel);
+                sel.SetHighlightDefault();
+                sel.SetOpacity(1f);
+                elSelectedPart?.SetValue(el, null);
+                if (elFsm?.GetValue(el) is KerbalFSM fsm) fsm.StartFSM("st_idle");
+                el.SetBackup();
+                GameEvents.onEditorShipModified.Fire(el.ship);
+                hasTerrainSnap = false;
             }
 
             private void LateUpdate()
@@ -663,6 +717,8 @@ namespace BaseFoundation.Editor
                     nextGuiScan = Time.realtimeSinceStartup + 2f;
                 }
                 ApplyCameraPose();
+                // Position ghost AFTER EditorLogic.Update so the ghost tracks the exact terrain snap point 1:1.
+                PositionGhostOnTerrain();
             }
 
             public IEnumerator CloseRoutine(Action then)
@@ -687,6 +743,10 @@ namespace BaseFoundation.Editor
                     var op = SceneManager.UnloadSceneAsync(EditorScene);
                     if (op != null) while (!op.isDone) yield return null;
                 }
+
+                foreach (var c in hiddenMarkerCams) if (c != null) c.enabled = true;
+                hiddenMarkerCams.Clear();
+                markerCam = null;
 
                 if (saved != null)
                 {
