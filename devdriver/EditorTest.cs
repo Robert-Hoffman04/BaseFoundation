@@ -29,6 +29,7 @@ namespace BaseFoundationDev
         protected override bool Complete => done;
 
         [DllImport("user32.dll")] static extern IntPtr GetActiveWindow();
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hWnd, ref POINT pt);
         [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
@@ -169,7 +170,7 @@ namespace BaseFoundationDev
             Check(EditorLogic.SelectedPart == null && p2 != null && p2.parent == DesignSession.PlanetRoot, "real click placed part 2 separately on PlanetRoot");
             Check(el.ship.Parts.Count == 3, "craft has PlanetRoot + 2 separate parts (" + el.ship.Parts.Count + ")");
 
-            // ---- 5. Real OS '2' key (Offset gizmo) + click on part 1 ----
+            // ---- 5. Real OS '2' key (Offset gizmo) + click on part 1 + REAL DRAG on gizmo handle! ----
             yield return OsKeyTap(VK_2);
             yield return new WaitForSecondsRealtime(0.2f);
             Vector3 p1PosBeforeOffset = p1.transform.position;
@@ -179,6 +180,23 @@ namespace BaseFoundationDev
             var offsetGizmo = Object.FindObjectOfType<GizmoOffset>();
             Check(offsetGizmo != null, "real '2' + click attached GizmoOffset");
             Check((p1.transform.position - p1PosBeforeOffset).magnitude < 0.05f, "clicking part in Offset mode did NOT teleport/pick it up");
+            if (offsetGizmo != null)
+            {
+                var handle = offsetGizmo.GetComponentsInChildren<GizmoOffsetHandle>(true).FirstOrDefault(h => h != null && h.gameObject.activeInHierarchy);
+                if (handle != null)
+                {
+                    Vector3 hScr = cam.WorldToScreenPoint(handle.transform.position);
+                    Vector3 hTip = cam.WorldToScreenPoint(handle.transform.position + handle.transform.forward * 2f);
+                    Vector2 dir = new Vector2(hTip.x - hScr.x, hTip.y - hScr.y);
+                    if (dir.sqrMagnitude < 4f) dir = new Vector2(80f, 0f);
+                    else dir = dir.normalized * 120f;
+                    yield return OsDrag(hScr.x, hScr.y, hScr.x + dir.x, hScr.y + dir.y, right: false, steps: 16);
+                    yield return new WaitForSecondsRealtime(0.2f);
+                    float moved = (p1.transform.position - p1PosBeforeOffset).magnitude;
+                    Check(moved > 0.2f, "real drag on GizmoOffset handle moved part (" + R(moved, 2) + " m)");
+                    p1Screen = cam.WorldToScreenPoint(p1.transform.position);
+                }
+            }
 
             // ---- 6. Real OS '3' key (Rotate gizmo) + click on part 1 ----
             yield return OsKeyTap(VK_3);

@@ -319,6 +319,13 @@ namespace BaseFoundation.Editor
             }
         }
 
+        [HarmonyPatch(typeof(UIPartActionControllerInventory), "UpdateCursorOverPAWs")]
+        private static class SafePawInventoryUpdate
+        {
+            // Cargo/Inventory is unused in BaseFoundation; avoid NRE inside UIPartActionController.Update that breaks PAW right-clicks.
+            private static bool Prefix() => !Hosting;
+        }
+
         [HarmonyPatch(typeof(UIPartActionControllerSpawner), "Start")]
         private static class DupPawController
         {

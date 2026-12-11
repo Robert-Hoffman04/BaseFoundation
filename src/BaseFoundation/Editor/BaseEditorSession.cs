@@ -297,12 +297,20 @@ namespace BaseFoundation.Editor
             var cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : Camera.main;
             if (sph != null && cam != null)
             {
-                // Keep hangar bounds permanently lifted (FitCameraToDesign may run after Init).
+                // Keep hangar bounds permanently lifted (FitCameraToDesign / EditorBounds may clamp to 60 m).
                 sph.maxDisplaceX = 1e6f;
                 sph.maxDisplaceZ = 1e6f;
                 sph.minHeight = -1e6f;
                 sph.maxHeight = 1e6f;
                 sph.maxDistance = 5000f;
+                var eb = EditorBounds.Instance;
+                if (eb != null)
+                {
+                    eb.cameraOffsetBounds = new Bounds(Vector3.zero, Vector3.one * 1e6f);
+                    eb.constructionBounds = new Bounds(Vector3.zero, Vector3.one * 1e6f);
+                    eb.cameraMaxDistance = 5000f;
+                    eb.cameraMinDistance = 2f;
+                }
 
                 float fwdInput = (Input.GetKey(KeyCode.UpArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.DownArrow) ? 1f : 0f);
                 float rightInput = (Input.GetKey(KeyCode.RightArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.LeftArrow) ? 1f : 0f);
@@ -409,9 +417,14 @@ namespace BaseFoundation.Editor
             sel.transform.SetPositionAndRotation(terrainSnapPos, terrainSnapRot);
             sel.transform.SetParent(PlanetRoot.transform, true);
             sel.parent = PlanetRoot;
+            sel.isAttached = true;
             sel.attachMode = AttachModes.SRF_ATTACH;
+            if (sel.srfAttachNode != null) sel.srfAttachNode.attachedPart = PlanetRoot;
             sel.orgPos = PlanetRoot.transform.InverseTransformPoint(terrainSnapPos);
             sel.orgRot = Quaternion.Inverse(PlanetRoot.transform.rotation) * terrainSnapRot;
+            sel.attPos = Vector3.zero;
+            sel.attPos0 = sel.orgPos;
+            sel.attRotation0 = sel.orgRot;
             if (!PlanetRoot.children.Contains(sel)) PlanetRoot.children.Add(sel);
             if (!el.ship.Parts.Contains(sel)) el.ship.Add(sel);
             if (sel.gameObject.layer == 2) sel.gameObject.layer = 0;
@@ -425,6 +438,7 @@ namespace BaseFoundation.Editor
             elSelectedPart?.SetValue(el, null);
             if (elFsm?.GetValue(el) is KerbalFSM fsm) fsm.StartFSM("st_idle");
             el.SetBackup();
+            GameEvents.onEditorPartPlaced.Fire(sel);
             GameEvents.onEditorShipModified.Fire(el.ship);
             hasTerrainSnap = false;
         }
