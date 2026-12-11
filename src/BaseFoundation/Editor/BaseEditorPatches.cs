@@ -294,64 +294,6 @@ namespace BaseFoundation.Editor
             private static bool Prefix(Part part) => !Hosting || part == null || part != BaseEditorHost.PlanetRoot;
         }
 
-        /// <summary>
-        /// Planet surface attachment: every part gets surface-attach capability in this mode, and when not snapped to
-        /// another placed part, raycasting against the planet's PQS terrain (layer 15) sets PlanetRoot as its potentialParent
-        /// (SRF_ATTACH) so separate buildings can be surface-attached to the planet as part of the same craft.
-        /// </summary>
-        [HarmonyPatch(typeof(EditorLogic), "dragOverPlane")]
-        private static class PlanetSurfaceDrag
-        {
-            private const int TerrainMask = 1 << 15;
-
-            private static void Postfix(EditorLogic __instance)
-            {
-                if (!Hosting || __instance == null) return;
-                Part sel = EditorLogic.SelectedPart;
-                if (sel == null || sel == BaseEditorHost.PlanetRoot) return;
-
-                // Every part can surface-attach while in base construction mode.
-                sel.attachRules.allowSrfAttach = true;
-
-                // If stock EditorLogic already snapped this part to another placed part (not PlanetRoot), keep that snap.
-                if (sel.potentialParent != null && sel.potentialParent != BaseEditorHost.PlanetRoot) return;
-
-                Camera cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : Camera.main;
-                if (cam == null) return;
-                Ray ray = cam.ScreenPointToRay(Input.mousePosition);
-                if (!Physics.Raycast(ray, out RaycastHit hit, 5000f, TerrainMask)) return;
-
-                // Align part's up (+Y) to the terrain normal (or local radial-up if Shift is held).
-                Vector3 up = (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) && BaseEditorHost.Frame != null
-                    ? BaseEditorHost.Frame.up
-                    : hit.normal;
-                Vector3 fwd = Vector3.ProjectOnPlane(sel.transform.forward, up);
-                if (fwd.sqrMagnitude < 1e-6f && BaseEditorHost.Frame != null)
-                    fwd = Vector3.ProjectOnPlane(BaseEditorHost.Frame.forward, up);
-                if (fwd.sqrMagnitude < 1e-6f)
-                    fwd = Vector3.ProjectOnPlane(Vector3.forward, up);
-                Quaternion rot = Quaternion.LookRotation(fwd.normalized, up);
-
-                // Offset along up by the part's bottom extent so its base sits on the terrain.
-                float bottomOffset = PartBottomExtent(sel);
-                sel.transform.SetPositionAndRotation(hit.point + up * bottomOffset, rot);
-
-                // Surface-attach to the invisible PlanetRoot so left-clicking places it as part of the same craft.
-                if (BaseEditorHost.PlanetRoot != null)
-                {
-                    sel.potentialParent = BaseEditorHost.PlanetRoot;
-                    sel.attachMode = AttachModes.SRF_ATTACH;
-                }
-            }
-
-            private static float PartBottomExtent(Part p)
-            {
-                if (p == null) return 0f;
-                var bottom = p.FindAttachNode("bottom");
-                if (bottom != null) return Mathf.Max(0f, -bottom.position.y);
-                var bounds = PartGeometryUtil.GetPartRendererBound(p);
-                return bounds.extents.y;
-            }
-        }
+        // Planet surface attachment is handled directly in BaseEditorHost.HostRunner.Update().
     }
 }

@@ -593,6 +593,64 @@ namespace BaseFoundation.Editor
                     PanByKeys(fwdInput, rightInput, Time.unscaledDeltaTime);
 
                 ApplyCameraPose();
+                UpdatePlanetSurfacePlacement(overUi);
+            }
+
+            private static readonly FieldInfo elSelectedPart = AccessTools.Field(typeof(EditorLogic), "selectedPart");
+            private static readonly FieldInfo elFsm = AccessTools.Field(typeof(EditorLogic), "fsm");
+
+            private void UpdatePlanetSurfacePlacement(bool overUi)
+            {
+                var el = EditorLogic.fetch;
+                Part sel = EditorLogic.SelectedPart;
+                if (el == null || sel == null || sel == PlanetRoot || PlanetRoot == null) return;
+
+                // Every part gets surface-attach capability in base construction mode.
+                sel.attachRules.allowSrfAttach = true;
+
+                // If stock EditorLogic already snapped to another placed part (not PlanetRoot), let stock handle it.
+                if (sel.potentialParent != null && sel.potentialParent != PlanetRoot) return;
+                if (overUi) return;
+
+                Camera cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : Camera.main;
+                if (cam == null) return;
+                Ray ray = cam.ScreenPointToRay(Input.mousePosition);
+                if (!Physics.Raycast(ray, out RaycastHit hit, 5000f, 1 << 15)) return;
+
+                Vector3 up = (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) && Frame != null
+                    ? Frame.up
+                    : hit.normal;
+                Vector3 fwd = Vector3.ProjectOnPlane(sel.transform.forward, up);
+                if (fwd.sqrMagnitude < 1e-6f && Frame != null)
+                    fwd = Vector3.ProjectOnPlane(Frame.forward, up);
+                if (fwd.sqrMagnitude < 1e-6f)
+                    fwd = Vector3.ProjectOnPlane(Vector3.forward, up);
+                Quaternion rot = Quaternion.LookRotation(fwd.normalized, up);
+
+                float bottomOffset = 0f;
+                var bottom = sel.FindAttachNode("bottom");
+                if (bottom != null) bottomOffset = Mathf.Max(0f, -bottom.position.y);
+                else bottomOffset = PartGeometryUtil.GetPartRendererBound(sel).extents.y;
+
+                Vector3 pos = hit.point + up * bottomOffset;
+                sel.transform.SetPositionAndRotation(pos, rot);
+
+                if (Input.GetMouseButtonUp(0))
+                {
+                    sel.transform.SetParent(PlanetRoot.transform, true);
+                    sel.parent = PlanetRoot;
+                    sel.attachMode = AttachModes.SRF_ATTACH;
+                    sel.orgPos = PlanetRoot.transform.InverseTransformPoint(pos);
+                    sel.orgRot = Quaternion.Inverse(PlanetRoot.transform.rotation) * rot;
+                    if (!PlanetRoot.children.Contains(sel)) PlanetRoot.children.Add(sel);
+                    if (!el.ship.Parts.Contains(sel)) el.ship.Add(sel);
+                    sel.SetHighlightDefault();
+                    sel.SetOpacity(1f);
+                    elSelectedPart?.SetValue(el, null);
+                    if (elFsm?.GetValue(el) is KerbalFSM fsm) fsm.StartFSM("st_idle");
+                    el.SetBackup();
+                    GameEvents.onEditorShipModified.Fire(el.ship);
+                }
             }
 
             private void LateUpdate()

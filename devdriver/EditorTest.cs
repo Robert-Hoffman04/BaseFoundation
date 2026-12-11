@@ -1,10 +1,13 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using BaseFoundation.Anchoring;
 using BaseFoundation.Editor;
 using KSP.UI.Screens;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace BaseFoundationDev
 {
@@ -19,6 +22,29 @@ namespace BaseFoundationDev
         const double Lat = -0.0486, Lon = -74.70;
         bool done;
         protected override bool Complete => done;
+
+        [DllImport("user32.dll")] static extern IntPtr GetActiveWindow();
+        [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hWnd, ref POINT pt);
+        [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+        [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+        [StructLayout(LayoutKind.Sequential)] struct POINT { public int x, y; }
+
+        static void MoveMouseUnity(float ux, float uy)
+        {
+            var p = new POINT { x = Mathf.RoundToInt(ux), y = Mathf.RoundToInt(Screen.height - uy) };
+            ClientToScreen(GetActiveWindow(), ref p);
+            SetCursorPos(p.x, p.y);
+        }
+
+        static IEnumerator OsLeftClick(float ux, float uy)
+        {
+            MoveMouseUnity(ux, uy);
+            yield return null; yield return null;
+            mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); // LEFTDOWN
+            yield return null; yield return null;
+            mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); // LEFTUP
+            yield return null; yield return null;
+        }
 
         protected override IEnumerator Run()
         {
@@ -61,7 +87,8 @@ namespace BaseFoundationDev
             ScreenCapture.CaptureScreenshot(KSPUtil.ApplicationRootPath + "basefoundation-editor.png");
             yield return null; yield return null; yield return new WaitForSecondsRealtime(1);
 
-            // Place a part in the editor, verify planet surface raycast/attach (allowSrfAttach + potentialParent == PlanetRoot), and launch it anchored.
+            // REAL MOUSE TEST: spawn a part onto the cursor, move the OS mouse over the planet, and LEFT-CLICK to surface-attach!
+            int partsBefore = el.ship.Parts.Count;
             AvailablePart ap = PartLoader.getPartInfoByName("Rockomax16.BW");
             Check(ap != null, "found Rockomax16.BW part");
             el.SpawnPart(ap);
@@ -69,15 +96,17 @@ namespace BaseFoundationDev
             yield return null;
             Part part = EditorLogic.SelectedPart;
             Check(part != null, "spawned part in editor on cursor (SelectedPart)");
+
+            // Move real OS cursor over the planet surface (center-right of screen, away from part list) and left-click!
+            yield return OsLeftClick(Screen.width * 0.65f, Screen.height * 0.45f);
+            yield return new WaitForSecondsRealtime(0.5f);
+
+            Check(EditorLogic.SelectedPart == null, "real mouse click placed the part (SelectedPart cleared)");
+            Check(el.ship.Parts.Count == partsBefore + 1, "ship part count grew via real click (" + el.ship.Parts.Count + " vs " + partsBefore + ")");
             if (part != null)
             {
-                // Verify terrain raycast from the camera hits layer 15 (PQS terrain) and PlanetSurfaceDrag sets SRF_ATTACH to PlanetRoot.
-                Camera cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : Camera.main;
-                bool terrainHit = cam != null && Physics.Raycast(cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f)), out _, 5000f, 1 << 15);
-                Check(terrainHit, "camera center raycast hits planet terrain (layer 15)");
-                Check(part.attachRules.allowSrfAttach, "selected part has allowSrfAttach enabled");
-                part.transform.SetPositionAndRotation(BaseEditorHost.Frame.position + BaseEditorHost.Frame.up * 10f, BaseEditorHost.Frame.rotation);
-                if (!el.ship.Parts.Contains(part)) el.ship.Add(part);
+                Check(part.parent == BaseEditorHost.PlanetRoot, "placed part's parent is PlanetRoot");
+                Check(part.attachMode == AttachModes.SRF_ATTACH, "placed part is SRF_ATTACH (" + part.attachMode + ")");
             }
             el.ship.shipName = "Test Anchored Base";
 
