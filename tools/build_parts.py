@@ -249,43 +249,46 @@ def write_part(name, builder, tex_name, pad_tex=False):
 
 
 def main():
+    # Uniform 1.5 m deck thickness across ALL 11 parts so every combination of sizes aligns 100% flush on top!
+    H = 1.5
+
     # ---- 20m grid set ----
-    b20 = MeshBuilder(); add_beveled_deck(b20, 20.0, 20.0, 1.2)
+    b20 = MeshBuilder(); add_beveled_deck(b20, 20.0, 20.0, H)
     write_part("BF_Platform_20m", b20, "BF_Deck.png", pad_tex=False)
 
-    b40 = MeshBuilder(); add_beveled_deck(b40, 40.0, 40.0, 1.5)
+    b40 = MeshBuilder(); add_beveled_deck(b40, 40.0, 40.0, H)
     write_part("BF_Platform_40m", b40, "BF_Deck.png", pad_tex=False)
 
-    bpad = MeshBuilder(); add_octagon_pad(bpad, 30.0, 1.5)
+    bpad = MeshBuilder(); add_octagon_pad(bpad, 30.0, H)
     write_part("BF_LandingPad_30m", bpad, "BF_Pad.png", pad_tex=True)
 
-    bramp = MeshBuilder(); add_ramp(bramp, 20.0, 20.0, 1.2)
+    bramp = MeshBuilder(); add_ramp(bramp, 20.0, 20.0, H)
     write_part("BF_Ramp_20m", bramp, "BF_Deck.png", pad_tex=False)
 
     # ---- Double-size mega set (80m platform, 60m pad, 40m ramp) ----
-    b80 = MeshBuilder(); add_beveled_deck(b80, 80.0, 80.0, 2.0, bevel=0.6)
+    b80 = MeshBuilder(); add_beveled_deck(b80, 80.0, 80.0, H, bevel=0.5)
     write_part("BF_Platform_80m", b80, "BF_Deck.png", pad_tex=False)
 
-    bpad60 = MeshBuilder(); add_octagon_pad(bpad60, 60.0, 2.0, bevel=0.7)
+    bpad60 = MeshBuilder(); add_octagon_pad(bpad60, 60.0, H, bevel=0.5)
     write_part("BF_LandingPad_60m", bpad60, "BF_Pad.png", pad_tex=True)
 
-    bramp40 = MeshBuilder(); add_ramp(bramp40, 40.0, 40.0, 1.5)
+    bramp40 = MeshBuilder(); add_ramp(bramp40, 40.0, 40.0, H)
     write_part("BF_Ramp_40m", bramp40, "BF_Deck.png", pad_tex=False)
 
     # ---- Right-triangle corner decks (20m and 40m legs) ----
-    btri20 = MeshBuilder(); add_polygon_deck(btri20, [(-10.0, -10.0), (10.0, -10.0), (-10.0, 10.0)], 1.2)
+    btri20 = MeshBuilder(); add_polygon_deck(btri20, [(-10.0, -10.0), (10.0, -10.0), (-10.0, 10.0)], H)
     write_part("BF_Triangle_20m", btri20, "BF_Deck.png", pad_tex=False)
 
-    btri40 = MeshBuilder(); add_polygon_deck(btri40, [(-20.0, -20.0), (20.0, -20.0), (-20.0, 20.0)], 1.5, bevel=0.5)
+    btri40 = MeshBuilder(); add_polygon_deck(btri40, [(-20.0, -20.0), (20.0, -20.0), (-20.0, 20.0)], H, bevel=0.4)
     write_part("BF_Triangle_40m", btri40, "BF_Deck.png", pad_tex=False)
 
     # ---- Equilateral 60-degree triangle decks (20m and 40m sides, centered at centroid) ----
     h20 = 20.0 * math.sqrt(3.0) / 2.0
-    bequi20 = MeshBuilder(); add_polygon_deck(bequi20, [(-10.0, -h20 / 3.0), (10.0, -h20 / 3.0), (0.0, 2.0 * h20 / 3.0)], 1.2)
+    bequi20 = MeshBuilder(); add_polygon_deck(bequi20, [(-10.0, -h20 / 3.0), (10.0, -h20 / 3.0), (0.0, 2.0 * h20 / 3.0)], H)
     write_part("BF_EquiTriangle_20m", bequi20, "BF_Deck.png", pad_tex=False)
 
     h40 = 40.0 * math.sqrt(3.0) / 2.0
-    bequi40 = MeshBuilder(); add_polygon_deck(bequi40, [(-20.0, -h40 / 3.0), (20.0, -h40 / 3.0), (0.0, 2.0 * h40 / 3.0)], 1.5, bevel=0.5)
+    bequi40 = MeshBuilder(); add_polygon_deck(bequi40, [(-20.0, -h40 / 3.0), (20.0, -h40 / 3.0), (0.0, 2.0 * h40 / 3.0)], H, bevel=0.4)
     write_part("BF_EquiTriangle_40m", bequi40, "BF_Deck.png", pad_tex=False)
 
 
