@@ -277,18 +277,8 @@ namespace BaseFoundation.Editor
                 activePartFilter = null;
             }
 
-            Func<AvailablePart, bool> allow = PartFilter;
-            if (allow == null)
-            {
-                bool hasTagged = false;
-                foreach (var ap in PartLoader.LoadedPartsList)
-                    if (ap.tags != null && ap.tags.IndexOf("basefoundation", StringComparison.OrdinalIgnoreCase) >= 0)
-                    { hasTagged = true; break; }
-
-                allow = hasTagged
-                    ? (Func<AvailablePart, bool>)(ap => ap.tags != null && ap.tags.IndexOf("basefoundation", StringComparison.OrdinalIgnoreCase) >= 0)
-                    : (ap => ap.category == PartCategories.Structural || ap.category == PartCategories.Utility);
-            }
+            Func<AvailablePart, bool> allow = PartFilter
+                ?? (ap => ap != null && ap.name != null && ap.name.StartsWith("BF.", StringComparison.OrdinalIgnoreCase));
 
             activePartFilter = new EditorPartListFilter<AvailablePart>("BaseFoundation_PartFilter", allow);
             list.ExcludeFilters.AddFilter(activePartFilter);
