@@ -12,7 +12,7 @@ namespace BaseFoundation.Editor
         {
             if ((Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt)) && Input.GetKeyDown(KeyCode.B))
             {
-                BaseEditorHost.Toggle();
+                DesignSession.Toggle();
             }
         }
     }

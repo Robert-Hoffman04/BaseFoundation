@@ -55,16 +55,16 @@ namespace BaseFoundationDev
             ConfigNode probeNode = LandedVessel("builder probe", Stack("probeCoreOcto", "fuelTank"), kerbin, Lat, Lon, ground + 2);
             yield return Fly(new List<ConfigNode> { probeNode }, 0);
 
-            // Open the in-flight editor overlay.
-            Check(BaseEditorHost.Open(), "BaseEditorHost.Open() accepted");
-            yield return Until(() => BaseEditorHost.Ready, 30, "editor ready");
+            // Open the in-flight editor overlay (KSPShipyard's verbatim EditorHost + BaseFoundation DesignSession).
+            Check(DesignSession.Open(), "DesignSession.Open() accepted");
+            yield return Until(() => EditorHost.Ready, 30, "editor ready");
             yield return new WaitForSecondsRealtime(2);
 
             var el = EditorLogic.fetch;
             Check(el != null, "EditorLogic.fetch is alive");
             Check(EditorDriver.editorFacility == EditorFacility.SPH, "editor is in SPH mode (" + EditorDriver.editorFacility + ")");
             Check(InputLockManager.GetControlLock("gamePause") == ControlTypes.None, "gamePause input lock removed");
-            Check(BaseEditorHost.PlanetRoot != null && EditorLogic.RootPart == BaseEditorHost.PlanetRoot, "PlanetRoot is EditorLogic.RootPart");
+            Check(DesignSession.PlanetRoot != null && EditorLogic.RootPart == DesignSession.PlanetRoot, "PlanetRoot is EditorLogic.RootPart");
             Check(el.partPanelBtn == null || !el.partPanelBtn.gameObject.activeInHierarchy, "Parts tab hidden");
             Check(el.crewPanelBtn == null || !el.crewPanelBtn.gameObject.activeInHierarchy, "Crew tab hidden");
             Check(el.actionPanelBtn == null || !el.actionPanelBtn.gameObject.activeInHierarchy, "Actions tab hidden");
@@ -106,18 +106,29 @@ namespace BaseFoundationDev
             Check(el.ship.Parts.Count == partsBefore + 1, "ship part count grew via real click (" + el.ship.Parts.Count + " vs " + partsBefore + ")");
             if (part != null)
             {
-                Check(part.parent == BaseEditorHost.PlanetRoot, "placed part's parent is PlanetRoot");
+                Check(part.parent == DesignSession.PlanetRoot, "placed part's parent is PlanetRoot");
                 Check(part.attachMode == AttachModes.SRF_ATTACH, "placed part is SRF_ATTACH (" + part.attachMode + ")");
-                float yaw = Quaternion.Angle(BaseEditorHost.PlanetRoot.transform.rotation, part.transform.rotation);
+                float yaw = Quaternion.Angle(DesignSession.PlanetRoot.transform.rotation, part.transform.rotation);
                 Check(Mathf.Abs(yaw - 45f) < 5f, "WASDQE rotation preserved on placement (" + R(yaw, 1) + " deg)");
             }
             bool markerCamOk = Object.FindObjectsOfType<Camera>().Any(c => c != null && c.name == "markerCam" && c.enabled);
             Check(markerCamOk, "editor gizmo markerCam active and synced");
+            if (part != null && UIPartActionController.Instance != null)
+            {
+                UIPartActionController.Instance.SpawnPartActionWindow(part, true);
+                yield return null;
+                var paw = UIPartActionController.Instance.GetItem(part);
+                Trace("PAW diag: paw=" + (paw != null) + " active=" + (paw != null && paw.gameObject.activeInHierarchy)
+                    + " alpha=" + (paw != null ? string.Join(",", paw.GetComponentsInParent<CanvasGroup>(true).Select(cg => cg.alpha.ToString())) : "none"));
+                bool pawVisible = paw != null && paw.gameObject.activeInHierarchy
+                    && paw.GetComponentsInParent<CanvasGroup>(true).All(cg => cg.alpha > 0.5f);
+                Check(pawVisible, "right-click PAW opens visibly for placed part");
+            }
             el.ship.shipName = "Test Anchored Base";
 
             int beforeCount = FlightGlobals.Vessels.Count;
-            BaseEditorHost.LaunchAnchored();
-            yield return Until(() => !BaseEditorHost.Hosting, 30, "editor closed after launch");
+            DesignSession.LaunchAnchored();
+            yield return Until(() => !EditorHost.Hosting, 30, "editor closed after launch");
             yield return new WaitForSecondsRealtime(2);
 
             Check(FlightGlobals.Vessels.Count == beforeCount + 1, "new vessel spawned (" + FlightGlobals.Vessels.Count + " vs " + beforeCount + ")");

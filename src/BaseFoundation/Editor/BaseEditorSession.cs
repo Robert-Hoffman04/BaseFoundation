@@ -1,0 +1,394 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using BaseFoundation.Anchoring;
+using HarmonyLib;
+using KSP.UI;
+using KSP.UI.Screens;
+using UnityEngine;
+
+namespace BaseFoundation.Editor
+{
+    /// <summary>
+    /// Minimal surface-site adapter so KSPShipyard's proven in-flight EditorHost / EditorHostPatches
+    /// work verbatim in BaseFoundation without needing a shipyard port part.
+    /// </summary>
+    public class ModuleShipyardPort
+    {
+        public Vessel vessel;
+        public Part part;
+        public bool DesignInSPH => true;
+        public bool buildSideways => false;
+        public string dockingNodeId => "";
+
+        private Vector3 origin;
+        private Quaternion rotation;
+
+        public ModuleShipyardPort(Vessel v)
+        {
+            vessel = v;
+            part = v != null ? v.rootPart : null;
+            if (v != null && v.mainBody != null)
+            {
+                var body = v.mainBody;
+                Vector3d wp = part != null ? (Vector3d)part.transform.position : v.GetWorldPos3D();
+                double lat = body.GetLatitude(wp), lon = body.GetLongitude(wp);
+                double ground = body.TerrainAltitude(lat, lon, true);
+                origin = body.GetWorldSurfacePosition(lat, lon, ground);
+                rotation = Anchor.SurfaceFrame(body, origin);
+            }
+            else
+            {
+                origin = Vector3.zero;
+                rotation = Quaternion.identity;
+            }
+        }
+
+        public void GetFrame(out Vector3 pos, out Quaternion rot) { pos = origin; rot = rotation; }
+        public void GetDesignFrame(out Vector3 pos, out Quaternion rot) { pos = origin; rot = rotation; }
+        public bool TryBuildArea(out Vector3 lo, out Vector3 hi) { lo = new Vector3(-20, 0, -20); hi = new Vector3(20, 20, 20); return true; }
+    }
+
+    /// <summary>No-op cover (BaseFoundation opens directly into the live world).</summary>
+    internal static class LoadingCover
+    {
+        public static void Show(string why) { }
+        public static void HideWhenSettled() { }
+        public static void HideNow() { }
+    }
+
+    /// <summary>
+    /// BaseFoundation's session behaviour attached by EditorHost when the in-flight SPH editor opens.
+    /// Handles:
+    /// - Invisible PlanetRoot proxy craft (so separate buildings surface-attach to the planet as one craft)
+    /// - Stripped UI (hide Parts/Crew/Actions/Cargo/Switch tabs, CostWidget, CoM/CoT/CoL, StageManagerEditor)
+    /// - BaseParts.cfg ("basefoundation" tag) part filter
+    /// - Unbounded SPHCamera + arrow-key terrain-plane panning relative to camera facing
+    /// - LateUpdate ghost terrain snapping preserving WASDQE attRotation + left-click surface-attach to PlanetRoot
+    /// - Launch -> BaseSpawner.SpawnAnchored
+    /// </summary>
+    public class DesignSession : MonoBehaviour
+    {
+        public static DesignSession Instance { get; private set; }
+        public static Part PlanetRoot { get; private set; }
+        public static Func<AvailablePart, bool> PartFilter { get; set; }
+
+        public ModuleShipyardPort Port { get; private set; }
+        internal DummyVolume Volume => null;
+        public void SwitchStyle() { }
+        public bool TryAreaBounds(out Vector3 lo, out Vector3 hi) { lo = new Vector3(-20, 0, -20); hi = new Vector3(20, 20, 20); return true; }
+        public void RefreshAfterSwitch() { }
+        public void BeforeClose()
+        {
+            if (EditorPartList.Instance != null && activePartFilter != null)
+            {
+                EditorPartList.Instance.ExcludeFilters.RemoveFilter(activePartFilter);
+                activePartFilter = null;
+            }
+            PlanetRoot = null;
+        }
+
+        private static EditorPartListFilter<AvailablePart> activePartFilter;
+        private static readonly AccessTools.FieldRef<SPHCamera, Vector3> sphOffset =
+            AccessTools.FieldRefAccess<SPHCamera, Vector3>("offset");
+        private static readonly FieldInfo elSelectedPart = AccessTools.Field(typeof(EditorLogic), "selectedPart");
+        private static readonly FieldInfo elFsm = AccessTools.Field(typeof(EditorLogic), "fsm");
+
+        private bool hasTerrainSnap;
+        private Vector3 terrainSnapPos;
+        private Quaternion terrainSnapRot;
+
+        public void Init(ModuleShipyardPort port)
+        {
+            Instance = this;
+            Port = port;
+            HidePlanetRoot();
+            UnbindSphCamera();
+            CustomizeUi();
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
+        }
+
+        /// <summary>Opens the BaseFoundation in-flight SPH editor at the active vessel's surface position.</summary>
+        public static bool Open()
+        {
+            if (EditorHost.Hosting) return false;
+            if (!HighLogic.LoadedSceneIsFlight || FlightGlobals.ActiveVessel == null) return false;
+            return EditorHost.Open(new ModuleShipyardPort(FlightGlobals.ActiveVessel));
+        }
+
+        public static void Toggle()
+        {
+            if (EditorHost.Hosting) EditorHost.Close("hotkey");
+            else Open();
+        }
+
+        public static string WriteStartCraft(ModuleShipyardPort port, ConfigNode existing)
+        {
+            string path = Path.Combine(Path.GetTempPath(), "BaseFoundation_PlanetRoot.craft");
+            string craft =
+                "ship = Planetary Base\n" +
+                "version = 1.12.5\n" +
+                "description = \n" +
+                "type = SPH\n" +
+                "size = 1,1,1\n" +
+                "PART\n{\n" +
+                "\tpart = strutOcto_4294000001\n" +
+                "\tpartName = Part\n" +
+                "\tpos = 0,0,0\n" +
+                "\tattPos = 0,0,0\n" +
+                "\tattPos0 = 0,0,0\n" +
+                "\trot = 0,0,0,1\n" +
+                "\tattRot = 0,0,0,1\n" +
+                "\tattRot0 = 0,0,0,1\n" +
+                "\tmir = 1,1,1\n" +
+                "\tsymMethod = Mirror\n" +
+                "\tistg = -1\n" +
+                "\tresPri = 0\n" +
+                "\tdst = 0\n" +
+                "\tsqor = -1\n" +
+                "\tsepI = -1\n" +
+                "\tsidx = 0\n" +
+                "\tattm = 0\n" +
+                "\tsameVesselCollision = False\n" +
+                "\tmodCost = 0\n" +
+                "\tmodMass = 0\n" +
+                "\tmodSize = 0,0,0\n" +
+                "}\n";
+            File.WriteAllText(path, craft);
+            return path;
+        }
+
+        private static void HidePlanetRoot()
+        {
+            var el = EditorLogic.fetch;
+            if (el == null || el.ship == null || el.ship.Parts.Count == 0) return;
+            Part root = el.ship.Parts[0];
+            root.name = "BaseFoundation_PlanetRoot";
+            if (EditorHost.Frame != null)
+                root.transform.SetPositionAndRotation(EditorHost.Frame.position, EditorHost.Frame.rotation);
+            foreach (var r in root.GetComponentsInChildren<Renderer>(true)) r.enabled = false;
+            foreach (var c in root.GetComponentsInChildren<Collider>(true)) c.enabled = false;
+            PlanetRoot = root;
+        }
+
+        private static void UnbindSphCamera()
+        {
+            var ec = EditorCamera.Instance;
+            var sph = ec != null ? ec.GetComponent<SPHCamera>() : null;
+            if (sph != null)
+            {
+                sph.maxDisplaceX = 1e6f;
+                sph.maxDisplaceZ = 1e6f;
+                sph.minHeight = -1e6f;
+                sph.maxHeight = 1e6f;
+                sph.minDistance = 2f;
+                sph.maxDistance = 5000f;
+            }
+        }
+
+        private static void CustomizeUi()
+        {
+            var el = EditorLogic.fetch;
+            if (el != null)
+            {
+                if (el.partPanelBtn != null) el.partPanelBtn.gameObject.SetActive(false);
+                if (el.crewPanelBtn != null) el.crewPanelBtn.gameObject.SetActive(false);
+                if (el.actionPanelBtn != null) el.actionPanelBtn.gameObject.SetActive(false);
+                if (el.cargoPanelBtn != null) el.cargoPanelBtn.gameObject.SetActive(false);
+                if (el.switchEditorBtn != null) el.switchEditorBtn.gameObject.SetActive(false);
+
+                if (el.exitBtn != null)
+                {
+                    el.exitBtn.onClick.RemoveAllListeners();
+                    el.exitBtn.onClick.AddListener(() => EditorHost.Close("exit button"));
+                }
+                if (el.launchBtn != null)
+                {
+                    el.launchBtn.onClick.RemoveAllListeners();
+                    el.launchBtn.onClick.AddListener(LaunchAnchored);
+                }
+
+                // Hide CoM / CoT / CoL toggle buttons.
+                foreach (var f in typeof(EditorLogic).GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+                {
+                    if (f.Name.IndexOf("CoM", StringComparison.OrdinalIgnoreCase) >= 0
+                        || f.Name.IndexOf("CoT", StringComparison.OrdinalIgnoreCase) >= 0
+                        || f.Name.IndexOf("CoL", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        if (f.GetValue(el) is Component c && c != null) c.gameObject.SetActive(false);
+                    }
+                }
+            }
+
+            foreach (var cw in UnityEngine.Object.FindObjectsOfType<CostWidget>())
+                if (cw != null) cw.gameObject.SetActive(false);
+
+            if (UIMasterController.Instance != null)
+            {
+                foreach (var t in UIMasterController.Instance.GetComponentsInChildren<Transform>(true))
+                {
+                    if (t.name.StartsWith("StageManagerEditor"))
+                        t.gameObject.SetActive(false);
+                }
+            }
+
+            ApplyPartFilter();
+        }
+
+        private static void ApplyPartFilter()
+        {
+            var list = EditorPartList.Instance;
+            if (list == null) return;
+            if (activePartFilter != null)
+            {
+                list.ExcludeFilters.RemoveFilter(activePartFilter);
+                activePartFilter = null;
+            }
+
+            Func<AvailablePart, bool> allow = PartFilter;
+            if (allow == null)
+            {
+                bool hasTagged = false;
+                foreach (var ap in PartLoader.LoadedPartsList)
+                    if (ap.tags != null && ap.tags.IndexOf("basefoundation", StringComparison.OrdinalIgnoreCase) >= 0)
+                    { hasTagged = true; break; }
+
+                allow = hasTagged
+                    ? (Func<AvailablePart, bool>)(ap => ap.tags != null && ap.tags.IndexOf("basefoundation", StringComparison.OrdinalIgnoreCase) >= 0)
+                    : (ap => ap.category == PartCategories.Structural || ap.category == PartCategories.Utility);
+            }
+
+            activePartFilter = new EditorPartListFilter<AvailablePart>("BaseFoundation_PartFilter", allow);
+            list.ExcludeFilters.AddFilter(activePartFilter);
+            list.Refresh();
+        }
+
+        public static void LaunchAnchored()
+        {
+            var el = EditorLogic.fetch;
+            if (el == null || el.ship == null || el.ship.Parts.Count == 0) return;
+
+            Part root = el.ship.Parts[0];
+            Vector3 worldPos = root.transform.position;
+            Quaternion worldRot = root.transform.rotation;
+            string shipName = string.IsNullOrEmpty(el.ship.shipName) ? "Planetary Base" : el.ship.shipName;
+            ConfigNode shipNode = el.ship.SaveShip();
+            CelestialBody body = FlightGlobals.ActiveVessel != null ? FlightGlobals.ActiveVessel.mainBody : FlightGlobals.currentMainBody;
+
+            EditorHost.Close("launch anchored", () => BaseSpawner.SpawnAnchored(shipNode, shipName, body, worldPos, worldRot));
+        }
+
+        private void Update()
+        {
+            if (!EditorHost.Hosting || !EditorHost.Ready) return;
+
+            // Arrow keys: pan forward/back/left/right in the terrain plane relative to camera facing (no elevation change).
+            var ec = EditorCamera.Instance;
+            var sph = ec != null ? ec.GetComponent<SPHCamera>() : null;
+            var cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : Camera.main;
+            if (sph != null && cam != null)
+            {
+                float fwdInput = (Input.GetKey(KeyCode.UpArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.DownArrow) ? 1f : 0f);
+                float rightInput = (Input.GetKey(KeyCode.RightArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.LeftArrow) ? 1f : 0f);
+                if (fwdInput != 0f || rightInput != 0f)
+                {
+                    Vector3 fwd = Vector3.ProjectOnPlane(EditorHost.ToEditor(cam.transform.forward), Vector3.up);
+                    Vector3 right = Vector3.ProjectOnPlane(EditorHost.ToEditor(cam.transform.right), Vector3.up);
+                    float speed = 25f * Time.unscaledDeltaTime;
+                    Vector3 off = sphOffset(sph);
+                    if (fwdInput != 0f && fwd.sqrMagnitude > 1e-6f) off += fwd.normalized * (fwdInput * speed);
+                    if (rightInput != 0f && right.sqrMagnitude > 1e-6f) off += right.normalized * (rightInput * speed);
+                    sphOffset(sph) = off;
+                }
+            }
+
+            bool overUi = UnityEngine.EventSystems.EventSystem.current != null
+                && UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject();
+            if (!overUi && hasTerrainSnap && Input.GetMouseButtonUp(0))
+                CommitPlanetSurfacePlacement();
+        }
+
+        private void LateUpdate()
+        {
+            if (!EditorHost.Hosting || !EditorHost.Ready) return;
+            PositionGhostOnTerrain();
+        }
+
+        private void PositionGhostOnTerrain()
+        {
+            hasTerrainSnap = false;
+            var el = EditorLogic.fetch;
+            Part sel = EditorLogic.SelectedPart;
+            if (el == null || sel == null || sel == PlanetRoot || PlanetRoot == null) return;
+
+            sel.attachRules.allowSrfAttach = true;
+            if (sel.potentialParent != null && sel.potentialParent != PlanetRoot) return;
+            bool overUi = UnityEngine.EventSystems.EventSystem.current != null
+                && UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject();
+            if (overUi) return;
+
+            Camera cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : Camera.main;
+            if (cam == null) return;
+            if (!Physics.Raycast(cam.ScreenPointToRay(Input.mousePosition), out RaycastHit hit, 5000f, 1 << 15)) return;
+
+            Vector3 up = (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) && EditorHost.Frame != null
+                ? EditorHost.Frame.up
+                : hit.normal;
+            Vector3 refFwd = EditorHost.Frame != null ? EditorHost.Frame.forward : Vector3.forward;
+            Vector3 fwd = Vector3.ProjectOnPlane(refFwd, up);
+            if (fwd.sqrMagnitude < 1e-6f) fwd = Vector3.ProjectOnPlane(Vector3.right, up);
+            Quaternion surfaceBase = Quaternion.LookRotation(fwd.normalized, up);
+            Quaternion rot = surfaceBase * sel.attRotation;
+
+            float bottomOffset = 0f;
+            var bottom = sel.FindAttachNode("bottom");
+            if (bottom != null) bottomOffset = Mathf.Max(0f, -bottom.position.y);
+            else bottomOffset = PartGeometryUtil.GetPartRendererBound(sel).extents.y;
+
+            Vector3 pos = hit.point + up * bottomOffset;
+            sel.transform.SetPositionAndRotation(pos, rot);
+            terrainSnapPos = pos;
+            terrainSnapRot = rot;
+            hasTerrainSnap = true;
+        }
+
+        private void CommitPlanetSurfacePlacement()
+        {
+            var el = EditorLogic.fetch;
+            Part sel = EditorLogic.SelectedPart;
+            if (el == null || sel == null || sel == PlanetRoot || PlanetRoot == null) return;
+            if (sel.potentialParent != null && sel.potentialParent != PlanetRoot) return;
+
+            sel.transform.SetPositionAndRotation(terrainSnapPos, terrainSnapRot);
+            sel.transform.SetParent(PlanetRoot.transform, true);
+            sel.parent = PlanetRoot;
+            sel.attachMode = AttachModes.SRF_ATTACH;
+            sel.orgPos = PlanetRoot.transform.InverseTransformPoint(terrainSnapPos);
+            sel.orgRot = Quaternion.Inverse(PlanetRoot.transform.rotation) * terrainSnapRot;
+            if (!PlanetRoot.children.Contains(sel)) PlanetRoot.children.Add(sel);
+            if (!el.ship.Parts.Contains(sel)) el.ship.Add(sel);
+            sel.SetHighlightDefault();
+            sel.SetOpacity(1f);
+            elSelectedPart?.SetValue(el, null);
+            if (elFsm?.GetValue(el) is KerbalFSM fsm) fsm.StartFSM("st_idle");
+            el.SetBackup();
+            GameEvents.onEditorShipModified.Fire(el.ship);
+            hasTerrainSnap = false;
+        }
+    }
+
+    // Minimal no-op stubs so KSPShipyard's verbatim EditorHost / EditorHostPatches compile cleanly without Shipyard's job/refit/area features.
+    internal class DummyVolume { public DummyMesh GetMesh(float h) => new DummyMesh(); }
+    internal class DummyMesh { public Vector3[] Vertices => Array.Empty<Vector3>(); }
+    internal static class Loc { public static string T(string k, params object[] a) => k; }
+    internal static class ShipyardConfig { public static bool AlwaysImmersive => false; public const string NodeName = "BASEFOUNDATION"; }
+    internal static class ShipyardApp { public static bool IsOurs(object o) => false; public static void Create(object a = null, object b = null) { } }
+    internal static class BuildAreaVisual { public static void SetVisible(bool v) { } public const float GroundDisplayHeight = 20f; }
+    internal static class BuildAreaCollector { public static bool HasBuildArea(object p) => false; public static Vector3 ToVector3(Vector3 v) => v; }
+    internal static class RefitState { public static bool Active => false; public static bool IsFrozen(Part p) => false; public static bool FrozenNow(Part p) => false; }
+}

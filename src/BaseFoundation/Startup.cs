@@ -18,6 +18,7 @@ namespace BaseFoundation
                 var h = new Harmony("BaseFoundation");
                 h.PatchAll(typeof(Startup).Assembly);
                 FlightGui.Harmony = h;
+                HostedMods.Harmony = h;
             }
         }
     }

@@ -7,14 +7,24 @@ using UnityEngine;
 namespace BaseFoundation.Editor
 {
     /// <summary>
-    /// Suppresses Flight-only IMGUI addons while the base construction editor is open.
+    /// Flight-scene IMGUI (Kerbal Engineer's flight windows, any mod's flight addon that draws in OnGUI) must not draw in the
+    /// hosted editor: it is flight UI. The OnGUI of every Flight-only KSPAddon (and of the behaviours that sit on the same
+    /// GameObject: KER's SectionWindow) skips while hosted. Editor addons and design parts are unaffected; a mod whose editor
+    /// addons run in the design view also has its flight-only addons paused (<see cref="HostedMods"/>).
     /// </summary>
-    internal static class FlightGui
+    public static class FlightGui
     {
         private static readonly HashSet<MethodBase> patched = new HashSet<MethodBase>();
+        public static readonly List<string> Suppressed = new List<string>();
+        public static int Skipped, Passed;
         internal static Harmony Harmony;
 
+        private static bool Hosting => EditorHost.Hosting;
+
         private static readonly Dictionary<Type, bool> flightOnly = new Dictionary<Type, bool>();
+        /// <summary>Types already handled (their OnGUI patched, their mod's flight form paused) or never flight UI (stock,
+        /// Shipyard): the scan skips them with one lookup. It runs every few seconds while hosted over every behaviour in the
+        /// scene, design parts' modules included, so it must not allocate or read attributes per object.</summary>
         private static readonly HashSet<Type> done = new HashSet<Type>();
         private static readonly List<MonoBehaviour> siblings = new List<MonoBehaviour>();
 
@@ -27,6 +37,7 @@ namespace BaseFoundation.Editor
             return b;
         }
 
+        /// <summary>Patches the OnGUI of the flight addons present (instances live in the flight scene when the editor opens).</summary>
         public static void Scan()
         {
             if (Harmony == null) return;
@@ -37,11 +48,9 @@ namespace BaseFoundation.Editor
                 if (mb == null) continue;
                 var t = mb.GetType();
                 if (done.Contains(t)) continue;
-                if (t.Assembly == typeof(FlightGui).Assembly || t.Assembly == typeof(Part).Assembly || t.Assembly == typeof(MonoBehaviour).Assembly)
-                {
-                    done.Add(t);
-                    continue;
-                }
+                if (t.Assembly == typeof(FlightGui).Assembly || t.Assembly == typeof(Part).Assembly || t.Assembly == typeof(MonoBehaviour).Assembly) { done.Add(t); continue; }
+                if (EditorHost.StartedAddons.Contains(t.FullName) && (!HostedMods.IsMultiScene(t) || HostedMods.IsEditorInstance(mb))) continue;   // the editor addons started for the build tool
+                // Flight addons live in the flight scene (the scene's own behaviours, not the persistent Instantly addons).
                 bool flight = FlightOnly(t) || mb.gameObject.scene == flightScene;
                 if (!flight)
                 {
@@ -50,7 +59,7 @@ namespace BaseFoundation.Editor
                         if (o != null && o != mb && FlightOnly(o.GetType())) { flight = true; break; }
                     siblings.Clear();
                 }
-                if (flight) { PatchOnGUI(t); done.Add(t); }
+                if (flight) { PatchOnGUI(t); HostedMods.PauseFlightForm(t); done.Add(t); }
             }
         }
 
@@ -63,16 +72,22 @@ namespace BaseFoundation.Editor
                 try
                 {
                     Harmony.Patch(m, prefix: new HarmonyMethod(typeof(FlightGui), nameof(SkipWhileHosted)));
+                    Suppressed.Add(c.Name);
+                    Debug.Log($"[{"BaseFoundation"}] flight IMGUI suppressed while hosted: {c.FullName}.OnGUI");
                 }
-                catch (Exception e) { Debug.LogWarning("[BaseFoundation] flight OnGUI " + c.Name + " not patched: " + e.Message); }
+                catch (Exception e) { Debug.LogWarning($"[{"BaseFoundation"}] flight OnGUI {c.Name} not patched: {e.Message}"); }
             }
         }
 
         private static bool SkipWhileHosted(object __instance)
         {
-            if (!BaseEditorHost.Hosting) return true;
-            if (__instance is PartModule pm && pm != null && pm.part != null && pm.part.vessel == null) return true;
+            if (!Hosting) { Passed++; return true; }
+            // The editor's own: an editor addon's object, or a design part's module (design parts live in the flight scene too).
+            if (HostedMods.IsEditorInstance(__instance) || (__instance is PartModule pm && pm != null && pm.part != null && pm.part.vessel == null)) return true;
+            Skipped++;
             return false;
         }
     }
+
+    internal sealed class EditorHostBehaviourMarker : MonoBehaviour { }
 }
