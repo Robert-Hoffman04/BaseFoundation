@@ -108,6 +108,40 @@ def add_octagon_pad(b, flat_to_flat, h, bevel=0.5):
                (0, 0.5), (0, 0), (1, 0), (1, 0.5), n)
 
 
+def add_polygon_deck(b, pts_2d, h, bevel=0.35):
+    """Arbitrary convex 2D polygon deck (CCW points in XY) extruded to Z in [-h/2, +h/2] with beveled bottom."""
+    hz = h * 0.5
+    cx = sum(p[0] for p in pts_2d) / len(pts_2d)
+    cy = sum(p[1] for p in pts_2d) / len(pts_2d)
+    minx = min(p[0] for p in pts_2d); maxx = max(p[0] for p in pts_2d)
+    miny = min(p[1] for p in pts_2d); maxy = max(p[1] for p in pts_2d)
+    spanx = max(1e-3, maxx - minx); spany = max(1e-3, maxy - miny)
+
+    top = [(x, y, hz) for x, y in pts_2d]
+    bot = []
+    for x, y in pts_2d:
+        dx, dy = x - cx, y - cy
+        l = math.hypot(dx, dy)
+        s = max(0.2, (l - bevel) / l) if l > 1e-4 else 1.0
+        bot.append((cx + dx * s, cy + dy * s, -hz))
+
+    def uv_top(p):
+        return ((p[0] - minx) / spanx, 0.5 + 0.5 * (p[1] - miny) / spany)
+
+    c_top = (cx, cy, hz)
+    c_bot = (cx, cy, -hz)
+    n_pts = len(pts_2d)
+    for k in range(n_pts):
+        k2 = (k + 1) % n_pts
+        b.tri(c_top, top[k], top[k2], uv_top(c_top), uv_top(top[k]), uv_top(top[k2]), (0, 0, 1))
+        b.tri(c_bot, bot[k2], bot[k], (0.5, 0.2), (0, 0), (1, 0), (0, 0, -1))
+        ex, ey = pts_2d[k2][0] - pts_2d[k][0], pts_2d[k2][1] - pts_2d[k][1]
+        el = max(1e-5, math.hypot(ex, ey))
+        # Outward normal for CCW polygon is (ey, -ex, 0)
+        n = (ey / el, -ex / el, 0.0)
+        b.quad(top[k], bot[k], bot[k2], top[k2], (0, 0.5), (0, 0), (1, 0), (1, 0.5), n)
+
+
 def add_ramp(b, w, length, h):
     """Sloped rover ramp: high edge at Y = -length/2 (Z = +h/2 to -h/2), tapering down to Z = -h/2 at Y = +length/2."""
     hx, hy, hz = w * 0.5, length * 0.5, h * 0.5
@@ -215,6 +249,7 @@ def write_part(name, builder, tex_name, pad_tex=False):
 
 
 def main():
+    # ---- 20m grid set ----
     b20 = MeshBuilder(); add_beveled_deck(b20, 20.0, 20.0, 1.2)
     write_part("BF_Platform_20m", b20, "BF_Deck.png", pad_tex=False)
 
@@ -226,6 +261,32 @@ def main():
 
     bramp = MeshBuilder(); add_ramp(bramp, 20.0, 20.0, 1.2)
     write_part("BF_Ramp_20m", bramp, "BF_Deck.png", pad_tex=False)
+
+    # ---- Double-size mega set (80m platform, 60m pad, 40m ramp) ----
+    b80 = MeshBuilder(); add_beveled_deck(b80, 80.0, 80.0, 2.0, bevel=0.6)
+    write_part("BF_Platform_80m", b80, "BF_Deck.png", pad_tex=False)
+
+    bpad60 = MeshBuilder(); add_octagon_pad(bpad60, 60.0, 2.0, bevel=0.7)
+    write_part("BF_LandingPad_60m", bpad60, "BF_Pad.png", pad_tex=True)
+
+    bramp40 = MeshBuilder(); add_ramp(bramp40, 40.0, 40.0, 1.5)
+    write_part("BF_Ramp_40m", bramp40, "BF_Deck.png", pad_tex=False)
+
+    # ---- Right-triangle corner decks (20m and 40m legs) ----
+    btri20 = MeshBuilder(); add_polygon_deck(btri20, [(-10.0, -10.0), (10.0, -10.0), (-10.0, 10.0)], 1.2)
+    write_part("BF_Triangle_20m", btri20, "BF_Deck.png", pad_tex=False)
+
+    btri40 = MeshBuilder(); add_polygon_deck(btri40, [(-20.0, -20.0), (20.0, -20.0), (-20.0, 20.0)], 1.5, bevel=0.5)
+    write_part("BF_Triangle_40m", btri40, "BF_Deck.png", pad_tex=False)
+
+    # ---- Equilateral 60-degree triangle decks (20m and 40m sides, centered at centroid) ----
+    h20 = 20.0 * math.sqrt(3.0) / 2.0
+    bequi20 = MeshBuilder(); add_polygon_deck(bequi20, [(-10.0, -h20 / 3.0), (10.0, -h20 / 3.0), (0.0, 2.0 * h20 / 3.0)], 1.2)
+    write_part("BF_EquiTriangle_20m", bequi20, "BF_Deck.png", pad_tex=False)
+
+    h40 = 40.0 * math.sqrt(3.0) / 2.0
+    bequi40 = MeshBuilder(); add_polygon_deck(bequi40, [(-20.0, -h40 / 3.0), (20.0, -h40 / 3.0), (0.0, 2.0 * h40 / 3.0)], 1.5, bevel=0.5)
+    write_part("BF_EquiTriangle_40m", bequi40, "BF_Deck.png", pad_tex=False)
 
 
 if __name__ == "__main__":
