@@ -197,6 +197,42 @@ namespace BaseFoundationDev
             Check(p3 != null && p3.attachMode == AttachModes.STACK, "part 3 attached via STACK node (" + (p3 != null ? p3.attachMode.ToString() : "null") + ")");
             Check(el.ship.Parts.Count == 4, "craft has PlanetRoot + 3 parts (" + el.ship.Parts.Count + ")");
 
+            // ---- 4c. Real mega-platform ground height + edge-to-edge node snapping test! ----
+            AvailablePart ap20 = PartLoader.getPartInfoByName("BF.Platform.20m");
+            AvailablePart apPad = PartLoader.getPartInfoByName("BF.LandingPad.30m");
+            Check(ap20 != null && apPad != null, "found BF.Platform.20m and BF.LandingPad.30m");
+            el.SpawnPart(ap20);
+            yield return null; yield return null;
+            Part plat = EditorLogic.SelectedPart;
+            yield return OsClick(Screen.width * 0.50f, Screen.height * 0.35f, right: false);
+            yield return new WaitForSecondsRealtime(0.3f);
+            Check(EditorLogic.SelectedPart == null && plat != null && plat.parent == DesignSession.PlanetRoot, "real click placed BF_Platform_20m on PlanetRoot");
+            if (plat != null)
+            {
+                // Measure height above the actual ground/runway collider directly underneath plat (layer 15)
+                float hAboveSurface = 99f;
+                Vector3 downDir = (kerbin.position - (Vector3d)plat.transform.position).normalized;
+                if (Physics.Raycast(plat.transform.position, downDir, out RaycastHit gHit, 50f, 1 << 15))
+                    hAboveSurface = gHit.distance;
+                Check(hAboveSurface > 0.2f && hAboveSurface < 1.2f, "BF_Platform_20m sits flush on ground/runway (" + R(hAboveSurface, 2) + " m center height)");
+
+                // Now spawn BF_LandingPad_30m and point the real OS mouse directly at BF_Platform_20m's east edge node!
+                el.SpawnPart(apPad);
+                yield return null; yield return null;
+                Part pad = EditorLogic.SelectedPart;
+                var eastNode = plat.FindAttachNode("east");
+                Vector3 eastWorld = plat.transform.TransformPoint(eastNode.position);
+                Vector3 eastScreen = cam.WorldToScreenPoint(eastWorld);
+                MoveMouseUnity(eastScreen.x, eastScreen.y);
+                yield return new WaitForSecondsRealtime(0.25f);
+                yield return OsClick(eastScreen.x, eastScreen.y, right: false);
+                yield return new WaitForSecondsRealtime(0.3f);
+                float edgeDist = pad != null ? Vector3.Distance(plat.transform.position, pad.transform.position) : 0f;
+                Check(EditorLogic.SelectedPart == null && pad != null && pad.parent == plat && pad.attachMode == AttachModes.STACK,
+                    "real click snapped BF_LandingPad_30m edge-to-edge onto BF_Platform_20m (parent=" + (pad?.parent?.name ?? "null") + ", mode=" + (pad != null ? pad.attachMode.ToString() : "null") + ")");
+                Check(Mathf.Abs(edgeDist - 25f) < 0.25f, "snapped 20m platform + 30m pad flush at 25.0 m center-to-center (" + R(edgeDist, 2) + " m)");
+            }
+
             // ---- 5. Real OS '2' key (Offset gizmo) + click on part 1 + REAL DRAG on gizmo handle! ----
             yield return OsKeyTap(VK_2);
             yield return new WaitForSecondsRealtime(0.2f);
@@ -258,7 +294,7 @@ namespace BaseFoundationDev
             Check(spawned != null && FlightGlobals.Vessels.Count == beforeCount + 1, "launched new base vessel");
             if (spawned != null)
             {
-                Check(spawned.parts.Count == 4, "spawned base has all 4 parts (" + spawned.parts.Count + ")");
+                Check(spawned.parts.Count == 6, "spawned base has all 6 parts (" + spawned.parts.Count + ")");
                 Check(Anchor.IsAnchored(spawned), "spawned base is anchored");
                 Check(spawned.parts.All(p => p.rb != null && p.rb.isKinematic), "all spawned parts kinematic");
             }

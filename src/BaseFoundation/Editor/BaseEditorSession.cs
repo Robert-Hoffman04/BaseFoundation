@@ -123,6 +123,11 @@ namespace BaseFoundation.Editor
         private bool hasTerrainSnap;
         private Vector3 terrainSnapPos;
         private Quaternion terrainSnapRot;
+        private bool hasEdgeSnap;
+        private Part edgeSnapTarget;
+        private AttachNode edgeSnapTargetNode, edgeSnapSelNode;
+        private Vector3 edgeSnapPos;
+        private Quaternion edgeSnapRot;
         private Vector3 rightDownPos;
         private bool rightDown;
 
@@ -359,8 +364,11 @@ namespace BaseFoundation.Editor
                 rightDown = false;
             }
 
-            if (!overUi && hasTerrainSnap && Input.GetMouseButtonUp(0))
-                CommitPlanetSurfacePlacement();
+            if (!overUi && Input.GetMouseButtonUp(0))
+            {
+                if (hasEdgeSnap) CommitEdgeNodePlacement();
+                else if (hasTerrainSnap) CommitPlanetSurfacePlacement();
+            }
         }
 
         private static readonly MethodInfo pawSelectPart = AccessTools.Method(typeof(UIPartActionController), "SelectPart",
@@ -384,6 +392,7 @@ namespace BaseFoundation.Editor
         private void PositionGhostOnTerrain()
         {
             hasTerrainSnap = false;
+            hasEdgeSnap = false;
             var el = EditorLogic.fetch;
             if (el == null || el.EditorConstructionMode != ConstructionMode.Place) return;
             Part sel = EditorLogic.SelectedPart;
@@ -398,12 +407,14 @@ namespace BaseFoundation.Editor
             Camera cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : Camera.main;
             if (cam == null) return;
 
-            // Check if the mouse cursor is near any open stack AttachNode on a placed part.
-            // If so, center EditorLogic's drag plane on that node and yield so stock EditorLogic snaps it natively!
+            // Check if the mouse cursor is near any open AttachNode on a placed part.
+            // For large foundation pieces (20m-80m), aligning the held part's matching opposite node directly onto the
+            // target node and centering EditorLogic's drag plane on the snapped center makes edge-to-edge snapping effortless!
             Vector2 mouse = Input.mousePosition;
-            float bestNodePx = 55f;
+            float bestNodePx = 80f;
+            Part bestTarget = null;
+            AttachNode bestTargetNode = null;
             Vector3 bestNodeWorld = Vector3.zero;
-            bool nearOpenNode = false;
             foreach (var target in el.ship.Parts)
             {
                 if (target == null || target == PlanetRoot || target == sel || target.attachNodes == null) continue;
@@ -417,14 +428,46 @@ namespace BaseFoundation.Editor
                     if (px < bestNodePx)
                     {
                         bestNodePx = px;
+                        bestTarget = target;
+                        bestTargetNode = node;
                         bestNodeWorld = nw;
-                        nearOpenNode = true;
                     }
                 }
             }
-            if (nearOpenNode)
+            if (bestTarget != null && bestTargetNode != null)
             {
-                elCenterDragPlane?.Invoke(el, new object[] { bestNodeWorld });
+                // Find the open node on sel whose world orientation is most anti-parallel to bestTargetNode.
+                Vector3 targetDirWorld = bestTarget.transform.TransformDirection(bestTargetNode.orientation).normalized;
+                AttachNode bestSelNode = null;
+                float bestDot = -0.5f;
+                if (sel.attachNodes != null)
+                {
+                    foreach (var sn in sel.attachNodes)
+                    {
+                        if (sn == null || sn.attachedPart != null) continue;
+                        Vector3 sd = sel.transform.TransformDirection(sn.orientation).normalized;
+                        float dot = Vector3.Dot(sd, targetDirWorld);
+                        if (dot < bestDot) { bestDot = dot; bestSelNode = sn; }
+                    }
+                }
+                if (bestSelNode != null)
+                {
+                    // Align sel so bestSelNode sits flush on bestTargetNode and keep sel level with bestTarget!
+                    Vector3 selNodeWorldOffset = sel.transform.TransformVector(bestSelNode.position);
+                    Vector3 snappedCenter = bestNodeWorld - selNodeWorldOffset;
+                    sel.transform.position = snappedCenter;
+                    elCenterDragPlane?.Invoke(el, new object[] { snappedCenter });
+                    edgeSnapTarget = bestTarget;
+                    edgeSnapTargetNode = bestTargetNode;
+                    edgeSnapSelNode = bestSelNode;
+                    edgeSnapPos = snappedCenter;
+                    edgeSnapRot = sel.transform.rotation;
+                    hasEdgeSnap = true;
+                }
+                else
+                {
+                    elCenterDragPlane?.Invoke(el, new object[] { bestNodeWorld });
+                }
                 return;
             }
 
@@ -450,16 +493,68 @@ namespace BaseFoundation.Editor
             Quaternion surfaceBase = Quaternion.LookRotation(fwd.normalized, up);
             Quaternion rot = surfaceBase * sel.attRotation;
 
+            // Compute deck half-thickness WITHOUT including ModuleFoundationScaffold's dynamic pillar mesh!
             float bottomOffset = 0f;
             var bottom = sel.FindAttachNode("bottom");
-            if (bottom != null) bottomOffset = Mathf.Max(0f, -bottom.position.y);
-            else bottomOffset = PartGeometryUtil.GetPartRendererBound(sel).extents.y;
+            if (bottom != null && bottom.position.y < 0f)
+                bottomOffset = -bottom.position.y;
+            else if (sel.srfAttachNode != null && sel.srfAttachNode.position.y < 0f)
+                bottomOffset = -sel.srfAttachNode.position.y;
+            else
+            {
+                bool hasB = false;
+                Bounds b = default;
+                foreach (var r in sel.GetComponentsInChildren<Renderer>(false))
+                {
+                    if (r.gameObject.name == "BF_ScaffoldMesh") continue;
+                    if (!hasB) { b = r.bounds; hasB = true; } else b.Encapsulate(r.bounds);
+                }
+                if (hasB) bottomOffset = b.extents.y;
+            }
 
             Vector3 pos = hit.point + up * bottomOffset;
             sel.transform.SetPositionAndRotation(pos, rot);
             terrainSnapPos = pos;
             terrainSnapRot = rot;
             hasTerrainSnap = true;
+        }
+
+        private void CommitEdgeNodePlacement()
+        {
+            var el = EditorLogic.fetch;
+            if (el == null || el.EditorConstructionMode != ConstructionMode.Place) return;
+            Part sel = EditorLogic.SelectedPart;
+            if (sel == null || edgeSnapTarget == null || edgeSnapTargetNode == null || edgeSnapSelNode == null) return;
+            if (StockHasPartSnap(el, sel)) return; // let stock finish if it already snapped
+
+            sel.transform.SetPositionAndRotation(edgeSnapPos, edgeSnapRot);
+            sel.transform.SetParent(edgeSnapTarget.transform, true);
+            sel.parent = edgeSnapTarget;
+            sel.isAttached = true;
+            sel.attachMode = AttachModes.STACK;
+            edgeSnapTargetNode.attachedPart = sel;
+            edgeSnapSelNode.attachedPart = edgeSnapTarget;
+            sel.orgPos = edgeSnapTarget.transform.InverseTransformPoint(edgeSnapPos);
+            sel.orgRot = Quaternion.Inverse(edgeSnapTarget.transform.rotation) * edgeSnapRot;
+            sel.attPos = Vector3.zero;
+            sel.attPos0 = sel.orgPos;
+            sel.attRotation0 = sel.orgRot;
+            if (!edgeSnapTarget.children.Contains(sel)) edgeSnapTarget.children.Add(sel);
+            if (!el.ship.Parts.Contains(sel)) el.ship.Add(sel);
+            if (sel.gameObject.layer == 2) sel.gameObject.layer = 0;
+            foreach (var c in sel.GetComponentsInChildren<Collider>(true))
+            {
+                c.enabled = true;
+                if (c.gameObject.layer == 2) c.gameObject.layer = 0;
+            }
+            sel.SetHighlightDefault();
+            sel.SetOpacity(1f);
+            elSelectedPart?.SetValue(el, null);
+            if (elFsm?.GetValue(el) is KerbalFSM fsm) fsm.StartFSM("st_idle");
+            el.SetBackup();
+            GameEvents.onEditorPartPlaced.Fire(sel);
+            GameEvents.onEditorShipModified.Fire(el.ship);
+            hasEdgeSnap = false;
         }
 
         private void CommitPlanetSurfacePlacement()
