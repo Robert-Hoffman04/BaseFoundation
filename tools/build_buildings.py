@@ -64,6 +64,19 @@ class Model:
         self.colliders = []  # (center, size) in model coords
         self.empties = []  # (name, pos, quaternion wxyz)
         self.R, self.t = IDENT, (0.0, 0.0, 0.0)
+        self.meta = {}  # material -> per-triangle (primitive group id, expectation), for validate()
+        self.ngroups, self.cur = 0, (0, "flat")
+        self.gname = {0: "raw quad"}
+
+    @contextmanager
+    def group(self, expect):
+        """Tag the triangles emitted inside with a fresh primitive id. expect: "out" (closed convex solid, faces point
+        away from its centroid), "in" (seen from inside) or "flat" (open sheet: only the winding is checked)."""
+        old = self.cur
+        self.ngroups += 1
+        self.cur = (self.ngroups, expect)
+        yield
+        self.cur = old
 
     @contextmanager
     def xform(self, R=IDENT, t=(0, 0, 0)):
@@ -86,8 +99,10 @@ class Model:
             v.append(add(apply(self.R, p), self.t))
             u.append(uv)
             n.append(norm(apply(self.R, nn)))
+        meta = self.meta.setdefault(mat, [])
         for k in range(1, len(pts) - 1):
             t.append((i, i + k, i + k + 1))
+            meta.append(self.cur)
 
     def quad(self, mat, p0, p1, p2, p3, tile=4.0, uv=None, n=None, ns=None, uoff=0.0, voff=0.0):
         """Flat quad CCW from outside; UVs planar in metres / tile unless given."""
@@ -107,6 +122,28 @@ class Model:
 
 
 # ----------------------------------------------------------------------------------------------- primitives
+def prim(expect):
+    """Runs a primitive inside its own validation group (lathe: "in" when inside=True)."""
+    def wrap(fn):
+        def f(m, *a, **k):
+            e = expect
+            if expect == "lathe":
+                # only a closed profile (ends on the axis) or a plain cylinder wall bounds a convex region; other
+                # profiles (dishes, fan cowls) are open sheets whose normals come from the profile direction
+                prof = a[1]
+                convex = (prof[0][0] < 1e-6 and prof[-1][0] < 1e-6) or len({r for r, _ in prof}) == 1
+                e = ("in" if k.get("inside") else "out") if convex else "flat"
+            import inspect
+            caller = inspect.stack()[1]
+            with m.group(e):
+                m.gname[m.ngroups] = f"{fn.__name__}@{caller.function}:{caller.lineno}"
+                return fn(m, *a, **k)
+        f.__name__ = fn.__name__
+        return f
+    return wrap
+
+
+@prim("out")
 def box(m, mat, x0, x1, y0, y1, z0, z1, tile=4.0, top=True, bottom=False, sides=True, col=False):
     if top:
         m.quad(mat, (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1), tile, uoff=x0 / tile, voff=y0 / tile)
@@ -121,6 +158,7 @@ def box(m, mat, x0, x1, y0, y1, z0, z1, tile=4.0, top=True, bottom=False, sides=
         m.collider(((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), (x1 - x0, y1 - y0, z1 - z0))
 
 
+@prim("out")
 def beam(m, mat, p0, p1, w, h=None, tile=2.0, caps=True):
     """Rectangular bar from p0 to p1 (w across, h up-ish)."""
     h = h or w
@@ -138,12 +176,14 @@ def beam(m, mat, p0, p1, w, h=None, tile=2.0, caps=True):
     for k in range(4):
         k2 = (k + 1) % 4
         n = norm(sub(add(c[k], c[k2]), mul(p0, 2)))
-        m.quad(mat, c[k], c[k2], c[k2 + 4], c[k + 4], uv=[(0, 0), (w / tile, 0), (w / tile, L / tile), (0, L / tile)], n=n)
+        # the (s, u) ring runs clockwise seen from p1, so each side goes k -> k+4 -> k2+4 -> k2 to face outward
+        m.quad(mat, c[k], c[k + 4], c[k2 + 4], c[k2], uv=[(0, 0), (0, L / tile), (w / tile, L / tile), (w / tile, 0)], n=n)
     if caps:
-        m.quad(mat, c[3], c[2], c[1], c[0], tile, n=mul(a, -1))
-        m.quad(mat, c[4], c[5], c[6], c[7], tile, n=a)
+        m.quad(mat, c[0], c[1], c[2], c[3], tile, n=mul(a, -1))
+        m.quad(mat, c[7], c[6], c[5], c[4], tile, n=a)
 
 
+@prim("lathe")
 def lathe(m, mat, prof, segs=32, cx=0.0, cy=0.0, a0=0.0, a1=2 * math.pi, tile=4.0, inside=False, smooth=True, vscale=None):
     """Surface of revolution about the vertical axis. prof: [(r, z), ...] bottom to top."""
     # Arc length along profile for V
@@ -183,6 +223,7 @@ def lathe(m, mat, prof, segs=32, cx=0.0, cy=0.0, a0=0.0, a1=2 * math.pi, tile=4.
                 m.poly(mat, ri, [uvs[3], uvs[2], uvs[1], uvs[0]], [mul(x, -1) for x in (ns[3], ns[2], ns[1], ns[0])])
 
 
+@prim("flat")
 def disc(m, mat, r, z, segs=32, cx=0.0, cy=0.0, up=True, tile=4.0):
     for k in range(segs):
         b0, b1 = 2 * math.pi * k / segs, 2 * math.pi * (k + 1) / segs
@@ -211,8 +252,8 @@ def pipe(m, mat, p0, p1, r, segs=10):
     a = norm(d)
     ref = (0, 0, 1) if abs(a[2]) < 0.9 else (1, 0, 0)
     s = norm(cross(a, ref))
-    u = cross(s, a)
-    # rotation whose Z = a, X = s, Y = u
+    u = cross(a, s)
+    # proper rotation (det +1, no mirroring) whose Z = a, X = s, Y = u
     R = ((s[0], u[0], a[0]), (s[1], u[1], a[1]), (s[2], u[2], a[2]))
     with m.xform(R, p0):
         lathe(m, mat, [(r, 0), (r, L)], segs, tile=2.0)
@@ -242,6 +283,7 @@ def railing(m, mat, p0, p1, h=1.1, spacing=1.5):
     beam(m, "hazard", add(p0, (0, 0, 0.0)), add(p1, (0, 0, 0.0)), 0.15, 0.12)  # toe board
 
 
+@prim("flat")
 def window_band(m, x0, y0, x1, y1, z0, z1, pane=1.6, out=0.04, frame=True):
     """Windows on a vertical wall from (x0,y0) to (x1,y1) (wall's outside is to the right of travel direction),
     as a glass strip just proud of the wall plus a metal frame and sill."""
@@ -265,6 +307,7 @@ def window_band(m, x0, y0, x1, y1, z0, z1, pane=1.6, out=0.04, frame=True):
             beam(m, "metal", add(q, (0, 0, z0)), add(q, (0, 0, z1)), 0.1 if 0 < i < panes else 0.18, 0.1)
 
 
+@prim("flat")
 def decal(m, mat, x0, y0, x1, y1, z0, z1, out=0.05, urep=1.0, vrep=1.0):
     """Flat textured panel (door, sign, solar) on a vertical wall, outside to the right of travel direction."""
     a = norm((x1 - x0, y1 - y0, 0))
@@ -278,7 +321,7 @@ def decal(m, mat, x0, y0, x1, y1, z0, z1, out=0.05, urep=1.0, vrep=1.0):
 def door_frame(m, x0, y0, x1, y1, z0, z1, out=0.05, w=0.35):
     a = norm((x1 - x0, y1 - y0, 0))
     n = (a[1], -a[0], 0)
-    o = mul(n, out + w / 2)
+    o = mul(n, out + w / 2 - SINK)  # back face buried in the wall, off the wall plane
     p0, p1 = add((x0, y0, z0), o), add((x1, y1, z0), o)
     beam(m, "hazard", p0, add(p0, (0, 0, z1 - z0)), w, w)
     beam(m, "hazard", p1, add(p1, (0, 0, z1 - z0)), w, w)
@@ -312,15 +355,20 @@ def truss_mast(m, mat, x, y, z0, z1, half0, half1, bays, w=0.18):
         beam(m, mat, corner(i, z0), corner((i + 1) % 4, z0), w)
 
 
+SINK = 0.03  # offset that keeps overlapping coplanar surfaces apart (must exceed ZGAP)
+
+
 def vestibule(m, side, x_wall, z_floor=0.0, w=4.0, h=3.6, reach=10.0):
     """Airlock porch from the wall at |x| = x_wall out to |x| = reach (the corridor door node) on side +1/-1."""
     s = side
+    x_wall = abs(x_wall)
     xa, xb = sorted((s * x_wall, s * reach))
-    box(m, "panel", xa, xb, -w / 2, w / 2, z_floor, z_floor + h, tile=2.0, col=True)
+    # the shell and its base start SINK below the floor so the base top clears the plinth top by a real gap (no
+    # z-fighting where they overlap) without opening a slit under the shell
+    box(m, "panel", xa, xb, -w / 2, w / 2, z_floor - SINK, z_floor + h, tile=2.0, col=True)
     box(m, "metal", xa - 0.0, xb, -w / 2 - 0.15, w / 2 + 0.15, z_floor + h, z_floor + h + 0.3, tile=2.0)
-    # base: the building's plinth carried out under the porch at the same height (just below the plinth top where they
-    # overlap, so there is one slab level, never a second slab stacked on the plinth)
-    box(m, "concrete", xa, xb, -w / 2 - 0.1, w / 2 + 0.1, 0.0, z_floor - 0.005, tile=4.0)
+    # base: the building's plinth carried out under the porch, its top SINK below the plinth top
+    box(m, "concrete", xa, xb, -w / 2 - 0.1, w / 2 + 0.1, 0.0, z_floor - SINK, tile=4.0)
     xe = s * reach
     # hatch on the outer face (outward normal = s*X); its sill is the plinth top, level with the corridor floor
     if s > 0:
@@ -339,9 +387,102 @@ def vestibule(m, side, x_wall, z_floor=0.0, w=4.0, h=3.6, reach=10.0):
 def roof_unit(m, x, y, z, sx=2.4, sy=1.6, sz=1.2):
     """HVAC box with fan grilles."""
     box(m, "panel", x - sx / 2, x + sx / 2, y - sy / 2, y + sy / 2, z, z + sz, tile=2.0)
+    fr = min(0.5, sx / 4 - 0.05)  # fans never overlap
     for fx in (-sx / 4, sx / 4):
-        lathe(m, "metal", [(0.5, z + sz), (0.5, z + sz + 0.18), (0.42, z + sz + 0.18), (0.0, z + sz + 0.08)], 16, x + fx, y)
+        lathe(m, "metal", [(fr, z + sz), (fr, z + sz + 0.18), (fr - 0.08, z + sz + 0.18), (0.0, z + sz + 0.08)], 16, x + fx, y)
     box(m, "metal", x - sx / 2 - 0.05, x + sx / 2 + 0.05, y - sy / 2 - 0.05, y + sy / 2 + 0.05, z, z + 0.15, tile=2.0, top=False)
+
+
+# ----------------------------------------------------------------------------------------------- validation
+ZGAP = 0.02  # same-facing surfaces closer than this that overlap would z-fight at building scale
+
+
+def _tri_overlap_2d(A, B, shrink=0.01):
+    """Separating-axis test for two 2D triangles (3x2 arrays); True when they overlap by more than `shrink` metres."""
+    for T in (A, B):
+        for i in range(3):
+            e = T[(i + 1) % 3] - T[i]
+            ax = np.array([-e[1], e[0]])
+            l = np.linalg.norm(ax)
+            if l < 1e-9:
+                return False
+            ax /= l
+            pa, pb = A @ ax, B @ ax
+            if pa.max() - shrink <= pb.min() or pb.max() - shrink <= pa.min():
+                return False
+    return True
+
+
+def validate(model):
+    """Fails generation on (1) triangles whose winding disagrees with their stored normal, (2) faces of a closed solid
+    pointing into it (or out of an "in" lathe), (3) same-facing triangles of different primitives that overlap
+    within ZGAP of each other's plane (z-fighting)."""
+    errs = []
+    V, N, F, G, E, M = [], [], [], [], [], []
+    for mat, (verts, _, normals, tris) in model.parts.items():
+        verts, normals = np.array(verts), np.array(normals)
+        for (a, b, c), (gid, exp) in zip(tris, model.meta[mat]):
+            V.append(verts[[a, b, c]]); N.append(normals[[a, b, c]].sum(0)); G.append(gid); E.append(exp); M.append(mat)
+    V, N, G = np.array(V), np.array(N), np.array(G)
+    fn = np.cross(V[:, 1] - V[:, 0], V[:, 2] - V[:, 0])
+    area = np.linalg.norm(fn, axis=1)
+    ok = area > 1e-10
+    fn[ok] /= area[ok][:, None]
+    N /= np.maximum(np.linalg.norm(N, axis=1), 1e-12)[:, None]
+    for i in np.nonzero(ok & ((fn * N).sum(1) < 0.5))[0]:
+        errs.append(f"winding vs normal: {M[i]} group {G[i]} tri at {V[i].mean(0).round(2)}")
+    cen = V.mean(1)
+    for gid in np.unique(G):
+        idx = np.nonzero((G == gid) & ok)[0]
+        exp = E[idx[0]] if len(idx) else "flat"
+        if exp == "flat":
+            continue
+        gc = V[idx].reshape(-1, 3).mean(0)
+        d = cen[idx] - gc
+        dl = np.linalg.norm(d, axis=1)
+        sgn = 1 if exp == "out" else -1
+        bad = idx[(sgn * (fn[idx] * d).sum(1) < -0.02 * np.maximum(dl, 1e-6)) & (dl > 1e-4)]
+        for i in bad:
+            errs.append(f"faces {'into' if exp == 'out' else 'out of'} its solid: {M[i]} group {gid} tri at {cen[i].round(2)}")
+    # z-fighting: bucket by quantised normal, then compare plane offsets within ZGAP
+    beam = np.array([model.gname.get(g, "").startswith("beam@") for g in G])
+    big = np.nonzero(ok & (area > 1e-4))[0]
+    key = {}
+    for i in big:
+        key.setdefault(tuple(np.round(fn[i] * 50).astype(int)), []).append(i)
+    zf = set()
+    for ids in key.values():
+        ids = np.array(ids)
+        n0 = fn[ids].mean(0); n0 /= np.linalg.norm(n0)
+        off = cen[ids] @ n0
+        order = ids[np.argsort(off)]
+        offs = np.sort(off)
+        u = np.cross(n0, [0, 0, 1] if abs(n0[2]) < 0.9 else [1, 0, 0]); u /= np.linalg.norm(u)
+        w = np.cross(n0, u)
+        P = {}
+        lo = cen[order]
+        mn, mx = V[order].min(1), V[order].max(1)
+        j0 = 0
+        for a in range(len(order)):
+            while offs[a] - offs[j0] > ZGAP:
+                j0 += 1
+            for b in range(j0, a):
+                i, k = order[a], order[b]
+                if G[i] == G[k] or (M[i] == M[k] and beam[i] and beam[k]):  # same-material bar joints (truss, rails) are one surface
+                    continue
+                if (mn[a] > mx[b] + 0.01).any() or (mn[b] > mx[a] + 0.01).any():
+                    continue
+                if _tri_overlap_2d(V[i] @ np.array([u, w]).T, V[k] @ np.array([u, w]).T):
+                    pair = (min(G[i], G[k]), max(G[i], G[k]))
+                    if pair not in zf:
+                        zf.add(pair)
+                        errs.append(f"z-fight: {M[i]} {model.gname.get(G[i])} vs {M[k]} {model.gname.get(G[k])} at {cen[i].round(2)} n {n0.round(2)}, gap {abs(offs[a] - offs[b]):.3f} m")
+    if errs:
+        import collections
+        print(model.name, collections.Counter(e.split(":")[0] + " " + e.split(":")[1].split()[0] for e in errs))
+        if os.environ.get("BF_NOFAIL"):
+            print("  " + "\n  ".join(errs[:40])); return
+        raise SystemExit(f"{model.name}: {len(errs)} geometry errors\n  " + "\n  ".join(errs[:25]))
 
 
 # ----------------------------------------------------------------------------------------------- textures
@@ -576,6 +717,7 @@ def make_obj(name, pos=(0.0, 0.0, 0.0), rot=(1.0, 0.0, 0.0, 0.0)):
 
 
 def write_model(model):
+    validate(model)
     m = mu.Mu(model.name)
     root = make_obj(model.name)
     tex_names = sorted({t for mat in model.parts for t in MATERIALS[mat][1:] if t})
@@ -657,7 +799,7 @@ def parapet_rail(m, x0, x1, y0, y1, z):
     railing(m, "metal", (x0, y1, z), (x0, y0, z))
 
 
-def walls_with_windows(m, x0, x1, y0, y1, floors, z0=0.4, fh=3.6, mat="panel", skip=(), door_gap=0.0):
+def walls_with_windows(m, x0, x1, y0, y1, floors, z0=0.4, fh=3.6, mat="panel", skip=(), door_gap=0.0, vest_gap=0.0):
     """Rectangular block of `floors` storeys with window bands on every face (skipping faces in `skip`)."""
     zt = z0 + floors * fh
     box(m, mat, x0, x1, y0, y1, z0, zt, tile=4.0, col=True)
@@ -673,6 +815,11 @@ def walls_with_windows(m, x0, x1, y0, y1, floors, z0=0.4, fh=3.6, mat="panel", s
             if k == "s" and f == 0 and door_gap > 0:
                 window_band(m, a, b, -door_gap, d, zb + 1.1, zb + 2.7)
                 window_band(m, door_gap, b, c, d, zb + 1.1, zb + 2.7)
+                continue
+            if k in "ew" and f == 0 and vest_gap > 0:  # no windows behind the ground-floor vestibules
+                sg = 1 if k == "e" else -1
+                window_band(m, a, b, c, -sg * vest_gap, zb + 1.1, zb + 2.7)
+                window_band(m, a, sg * vest_gap, c, d, zb + 1.1, zb + 2.7)
                 continue
             window_band(m, a, b, c, d, zb + 1.1, zb + 2.7)
         # floor belt
@@ -690,7 +837,7 @@ def build_habitat():
     m = Model("BF_Habitat")
     x0, x1, y0, y1 = -6.0, 6.0, -8.5, 8.5
     plinth(m, x0 - 0.5, x1 + 0.5, y0 - 0.5, y1 + 0.5)
-    zr = walls_with_windows(m, x0, x1, y0, y1, 2, door_gap=1.8)
+    zr = walls_with_windows(m, x0, x1, y0, y1, 2, door_gap=1.8, vest_gap=2.4)
     # accent stripe band
     box(m, "accent", x0 - 0.06, x1 + 0.06, y0 - 0.06, y1 + 0.06, 0.4, 0.9, tile=4.0, top=False)
     # main entrance canopy on the south face
@@ -713,8 +860,8 @@ def build_habitat():
         with m.xform(rot_x(0.0), (2.5, y + 2.0, zr + 0.3)):
             box(m, "metal", -0.1, 2.6, -1.1, 1.1, 0.0, 0.25, tile=2.0)
             with m.xform(rot_y(-0.35), (0.0, 0, 0.3)):
-                box(m, "solar", 0.0, 2.6, -1.0, 1.0, 0.0, 0.06, tile=2.0, sides=False)
-                m.quad("solar", (0.0, -1.0, 0.065), (2.6, -1.0, 0.065), (2.6, 1.0, 0.065), (0.0, 1.0, 0.065),
+                box(m, "metal", 0.0, 2.6, -1.0, 1.0, 0.0, 0.06, tile=2.0, top=False, bottom=True)
+                m.quad("solar", (0.0, -1.0, 0.06), (2.6, -1.0, 0.06), (2.6, 1.0, 0.06), (0.0, 1.0, 0.06),
                        uv=[(0, 0), (2.6 / 2, 0), (2.6 / 2, 1), (0, 1)])
     beam(m, "metal", (-4.5, 6.5, zr), (-4.5, 6.5, zr + 6.0), 0.2)
     for z in (zr + 3.0, zr + 5.0):
@@ -773,7 +920,7 @@ def build_greenhouse():
         lathe(m, "metal", [(1.02, 3.2), (0.6, 3.6), (0.0, 3.7)], 20, tx, -R - 0.6)
         m.collider((tx, -R - 0.6, 1.8), (2.0, 2.0, 2.8))
     pipe(m, "metal", (-3.0, -R - 0.6, 2.8), (3.0, -R - 0.6, 2.8), 0.15)
-    pipe(m, "metal", (0.0, -R - 0.6, 2.8), (0.0, -R + 0.3, 2.8), 0.15)
+    pipe(m, "metal", (0.0, -R - 0.5, 2.8), (0.0, -R + 0.3, 2.8), 0.15)  # starts inside the header, clear of its facets
     return m
 
 
@@ -905,7 +1052,8 @@ def build_refinery():
     x0, x1, y0, y1 = -8.5, 1.5, -8.0, 4.0
     box(m, "ribbed", x0, x1, y0, y1, 0.4, 7.0, col=True)
     box(m, "metal", x0 - 0.2, x1 + 0.2, y0 - 0.2, y1 + 0.2, 7.0, 7.3)
-    window_band(m, x0 + 1.0, y0, x1 - 1.0, y0, 4.5, 6.0, pane=2.0)
+    window_band(m, x0 + 1.0, y0, -7.3, y0, 4.5, 6.0, pane=2.0)  # split around the door frame
+    window_band(m, -1.7, y0, x1 - 1.0, y0, 4.5, 6.0, pane=2.0)
     decal(m, "door", -6.5, y0, -2.5, y0, 0.4, 4.4, out=0.05)
     door_frame(m, -6.7, y0, -2.3, y0, 0.4, 4.6, out=0.0, w=0.3)
     # radiator fins on roof (ModuleActiveRadiator)
@@ -914,7 +1062,7 @@ def build_refinery():
         with m.xform(IDENT, (xx, (y0 + y1) / 2, 7.3)):
             box(m, "metal", -0.15, 0.15, -5.0, 5.0, 0.0, 0.4)
             box(m, "radiator", -0.04, 0.04, -4.8, 4.8, 0.4, 2.6, tile=4.0)
-            beam(m, "accent", (0, -4.8, 2.6), (0, 4.8, 2.6), 0.14)
+            beam(m, "accent", (0, -4.85, 2.6), (0, 4.85, 2.6), 0.14)
     # distillation columns with platforms
     for cx, cy, h, r in ((5.0, -4.0, 15.0, 1.6), (5.0, 3.5, 11.0, 1.3), (-4.0, 7.2, 8.0, 1.0)):
         lathe(m, "panel", [(r + 0.4, 0.4), (r + 0.4, 1.0), (r, 1.0), (r, h), (r * 0.7, h + 0.6), (0.0, h + 0.8)], 32, cx, cy)
@@ -938,7 +1086,7 @@ def build_refinery():
     # exhaust stack
     lathe(m, "metal", [(0.7, 7.3), (0.55, 13.0), (0.62, 13.2), (0.62, 13.5)], 16, -7.0, 2.5)
     lathe(m, "metal", [(0.62, 13.5), (0.5, 13.5)], 16, -7.0, 2.5)
-    lathe(m, "metal", [(0.5, 13.5), (0.5, 11.0)], 16, -7.0, 2.5, inside=True)
+    lathe(m, "metal", [(0.5, 11.0), (0.5, 13.5)], 16, -7.0, 2.5, inside=True)
     lathe(m, "accent", [(0.6, 12.0), (0.6, 12.6)], 16, -7.0, 2.5)
     return m
 
@@ -960,7 +1108,7 @@ def build_drill():
     m.collider((0, 0, 11.75), (3.0, 3.0, 20.5))
     # crown block + sheaves
     box(m, "metal", -1.3, 1.3, -1.3, 1.3, 22.0, 23.0, col=False)
-    for sx in (-0.5, 0.5):
+    for sx in (-0.65, 0.65):
         with m.xform(rot_x(math.pi / 2), (sx, 0.0, 23.4)):
             lathe(m, "metal", [(0.6, -0.15), (0.6, 0.15)], 20)
             disc(m, "metal", 0.6, 0.15, 20)
@@ -1018,7 +1166,7 @@ def build_power():
     x0, x1, y0, y1 = -9.0, 2.0, -9.0, -2.0
     box(m, "ribbed", x0, x1, y0, y1, 0.4, 5.5, col=True)
     box(m, "metal", x0 - 0.2, x1 + 0.2, y0 - 0.2, y1 + 0.2, 5.5, 5.8)
-    window_band(m, x0 + 1.0, y0, x1 - 1.0, y0, 3.4, 4.8, pane=2.0)
+    window_band(m, x0 + 1.0, y0, -3.3, y0, 3.4, 4.8, pane=2.0)  # stops short of the door frame
     decal(m, "door", -2.5, y0, 0.5, y0, 0.4, 3.4, out=0.05)
     door_frame(m, -2.7, y0, 0.7, y0, 0.4, 3.6, out=0.0, w=0.3)
     for xx in (-7.0, -4.5):
@@ -1027,7 +1175,7 @@ def build_power():
     for k in range(4):
         yy = -8.0 + k * 2.0
         box(m, "panel", 3.0, 8.5, yy - 0.75, yy + 0.75, 0.4, 2.8, tile=2.0, col=(k == 0))
-        box(m, "accent", 3.0, 8.5, yy - 0.78, yy + 0.78, 2.5, 2.8, tile=2.0)
+        box(m, "accent", 2.97, 8.53, yy - 0.78, yy + 0.78, 2.5, 2.83, tile=2.0)
         for j in range(5):
             decal(m, "radiator", 3.2 + j * 1.05, yy - 0.75, 4.0 + j * 1.05, yy - 0.75, 0.7, 2.2, out=0.02, urep=0.2, vrep=0.4)
     m.collider((5.75, -5.0, 1.6), (5.5, 7.5, 2.4))
@@ -1050,13 +1198,13 @@ def build_lab():
     m = Model("BF_ResearchLab")
     x0, x1, y0, y1 = -6.0, 6.0, -8.0, 8.0
     plinth(m, x0 - 0.5, x1 + 0.5, y0 - 0.5, y1 + 0.5)
-    zr = walls_with_windows(m, x0, x1, y0, y1, 2)
+    zr = walls_with_windows(m, x0, x1, y0, y1, 2, vest_gap=2.4)
     box(m, "accent", x0 - 0.06, x1 + 0.06, y0 - 0.06, y1 + 0.06, 7.25, 7.6, tile=4.0, top=False)
     # glazed lobby on the south
     box(m, "metal", -3.0, 3.0, y0 - 3.0, y0, 0.4, 0.6)
-    window_band(m, -3.0, y0 - 3.0, 3.0, y0 - 3.0, 0.6, 3.4, pane=1.5)
-    window_band(m, 3.0, y0 - 3.0, 3.0, y0, 0.6, 3.4, pane=1.5)
-    window_band(m, -3.0, y0, -3.0, y0 - 3.0, 0.6, 3.4, pane=1.5)
+    window_band(m, -3.0, y0 - 3.0, 3.0, y0 - 3.0, 0.6, 3.25, pane=1.5)
+    window_band(m, 3.0, y0 - 3.0, 3.0, y0, 0.6, 3.25, pane=1.5)
+    window_band(m, -3.0, y0, -3.0, y0 - 3.0, 0.6, 3.25, pane=1.5)
     box(m, "metal", -3.2, 3.2, y0 - 3.2, y0, 3.4, 3.8, bottom=True)
     m.collider((0, y0 - 1.5, 2.1), (6.0, 3.0, 3.4))
     # observatory dome with slit on the roof
@@ -1149,7 +1297,7 @@ def build_assembly():
     for k in np.linspace(x0, x1, 9):
         for yy in (y0, y1):
             box(m, "panel", k - 0.5, k + 0.5, yy - 0.4, yy + 0.4, 0.5, H - 1.6, tile=4.0)
-    for k in np.linspace(y0, y1, 9):
+    for k in np.linspace(y0, y1, 9)[1:-1]:  # the corners already have one
         for xx in (x0, x1):
             box(m, "panel", xx - 0.4, xx + 0.4, k - 0.5, k + 0.5, 0.5, H - 1.6, tile=4.0)
     # giant doors on the south and north faces: 4 vertical leaves each with hazard jambs

@@ -212,6 +212,16 @@ namespace BaseFoundationDev
             Trace("EC before " + R(ec0, 1) + ", after " + R(Total(col, "ElectricCharge"), 1));
             ModuleDataTransmitter relay = comms.FindModuleImplementing<ModuleDataTransmitter>();
             Trace("relay: enabled " + relay.moduleIsEnabled + ", isEnabled " + relay.isEnabled + ", CanComm " + relay.CanComm() + ", connection " + (col.connection != null) + ", Comm " + (col.connection?.Comm != null) + ", active " + (FlightGlobals.ActiveVessel == col) + ", drill on colony " + (drill.vessel == col));
+            if (!kerbalism)
+            {
+                // stock CommNet recomputes paths on its own schedule; give it a few seconds
+                float cEnd = Time.realtimeSinceStartup + 10;
+                while (Time.realtimeSinceStartup < cEnd && !(col.connection?.IsConnected ?? false)) yield return new WaitForSecondsRealtime(0.5f);
+            }
+            var cn = CommNet.CommNetNetwork.Instance?.CommNet;
+            var cm = col.connection?.Comm;
+            Trace("commnet: nodes " + (cn?.Count ?? -1) + ", colony node in net " + (cm != null && cn != null && cn.Contains(cm)) + ", links " + (cm?.Count ?? -1)
+                + ", pos " + (cm != null ? cm.precisePosition.ToString() : "?") + ", vessel pos " + col.GetWorldPos3D() + ", canComm " + col.connection?.CanComm);
             if (kerbalism) Trace("NOTE Kerbalism runs its own signal model; stock CommNet connected = " + col.connection?.IsConnected);
             Check(relay.CanComm() && col.connection != null && (kerbalism || col.connection.IsConnected) && col.connection.Comm.antennaRelay.power > 1e11,
                 "relay tower connected, relay power " + (col.connection?.Comm != null ? col.connection.Comm.antennaRelay.power.ToString("E2") : "?"));
@@ -237,6 +247,10 @@ namespace BaseFoundationDev
                 yield return null;
                 yield return Shot(p.partInfo.name.Replace('.', '_'), p.vessel, 0.30f, 0.9f, Mathf.Clamp(b.size.magnitude * 1.15f, 25f, 120f));
                 yield return Shot(p.partInfo.name.Replace('.', '_') + "_back", p.vessel, 0.22f, 0.9f + Mathf.PI, Mathf.Clamp(b.size.magnitude * 1.15f, 25f, 120f));
+                Trace("shots: " + p.partInfo.name);
+                // two more angles for winding / z-fighting review: low from the side, steep from above
+                yield return Shot(p.partInfo.name.Replace('.', '_') + "_side", p.vessel, 0.08f, 0.9f + Mathf.PI / 2, Mathf.Clamp(b.size.magnitude * 0.8f, 18f, 90f));
+                yield return Shot(p.partInfo.name.Replace('.', '_') + "_top", p.vessel, 0.95f, 0.9f - Mathf.PI / 2, Mathf.Clamp(b.size.magnitude * 0.9f, 20f, 100f));
             }
             // close-ups of the door/corridor joints (vestibule base must sit at plinth level, corridor floor flush)
             var joints = new List<KeyValuePair<string, Part>> { new KeyValuePair<string, Part>("joint_cor20", cor),
