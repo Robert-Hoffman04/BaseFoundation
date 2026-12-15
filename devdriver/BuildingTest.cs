@@ -22,7 +22,7 @@ namespace BaseFoundationDev
 
         static readonly string[] Buildings = {
             "BF.Habitat", "BF.Greenhouse", "BF.Workshop", "BF.Silo", "BF.Refinery", "BF.DrillRig", "BF.PowerStation",
-            "BF.ResearchLab", "BF.CommsTower", "BF.AssemblyBuilding", "BF.Corridor.10m", "BF.Corridor.20m" };
+            "BF.ResearchLab", "BF.CommsTower", "BF.AssemblyBuilding", "BF.CommandCenter", "BF.Corridor.10m", "BF.Corridor.20m" };
 
         class Placed { public string part; public int parent; public string parentNode; public string myNode; public ProtoCrewMember[] crew; }
 
@@ -59,6 +59,17 @@ namespace BaseFoundationDev
             Check(P("BF.DrillRig").FindModuleImplementing<ModuleResourceHarvester>() != null, "drill harvester");
             Check(P("BF.CommsTower").FindModuleImplementing<ModuleDataTransmitter>()?.antennaType == AntennaType.RELAY, "comms tower is a relay");
             Check(P("BF.PowerStation").FindModuleImplementing<ModuleGenerator>() != null && P("BF.PowerStation").Resources["ElectricCharge"].maxAmount >= 40000, "power station generator + battery");
+            {
+                Part cc = P("BF.CommandCenter");
+                ModuleCommand mc = cc.FindModuleImplementing<ModuleCommand>();
+                Check(mc != null && mc.minimumCrew == 1 && mc.hasHibernation && cc.CrewCapacity == 6, "command center: crewed ModuleCommand (min crew 1, hibernation, 6 seats)");
+                Check(cc.FindModuleImplementing<ModuleSAS>()?.SASServiceLevel == 3 && cc.FindModuleImplementing<ModuleReactionWheel>() == null, "command center: SAS level 3, no reaction wheel");
+                Check(cc.FindModuleImplementing<ModuleKerbNetAccess>() != null, "command center: KerbNet access");
+                Check(cc.FindModuleImplementing<ModuleDataTransmitter>()?.antennaType == AntennaType.DIRECT, "command center: direct antenna");
+                Check(cc.Resources["ElectricCharge"]?.maxAmount > 0 && cc.FindAttachNode("doorE") != null && cc.FindAttachNode("doorW") != null, "command center: battery + door nodes");
+                Check(cc.FindAttachNode("doorE").position == P("BF.Habitat").FindAttachNode("doorE").position, "command center door node height matches the habitat");
+                Check(P("BF.CommsTower").FindModuleImplementing<ModuleCommand>()?.minimumCrew == 0, "comms tower keeps its unmanned control point");
+            }
             bool HasModule(string part, string module) => P(part).Modules.Cast<PartModule>().Any(m => m.moduleName == module);
             Check(HasModule("BF.ResearchLab", "ModuleScienceLab") || HasModule("BF.ResearchLab", "Laboratory"), "lab has a lab module");
             if (kerbalism)
@@ -67,6 +78,7 @@ namespace BaseFoundationDev
                 Check(HasModule("BF.Greenhouse", "Greenhouse"), "Kerbalism: greenhouse has Greenhouse");
                 Check(HasModule("BF.Corridor.20m", "Habitat"), "Kerbalism: corridor has Habitat");
                 Check(HasModule("BF.DrillRig", "Harvester"), "Kerbalism: drill has a water Harvester");
+                Check(HasModule("BF.CommandCenter", "Habitat") && HasModule("BF.CommandCenter", "Comfort"), "Kerbalism: command center has Habitat + Comfort");
             }
             if (b9)
             {
@@ -82,7 +94,8 @@ namespace BaseFoundationDev
             ProtoCrewMember bob = crew4.FirstOrDefault(c => c.trait == "Scientist") ?? crew4[2];
             var rest = crew4.Where(c => c != bob).ToList();
             ProtoCrewMember jeb = rest[0], val = rest[1], bill = rest[2];
-            Trace("crew: " + string.Join(", ", new[] { jeb, val, bob, bill }.Select(c => c.name + " (" + c.trait + ")")));
+            ProtoCrewMember ced = roster.GetNewKerbal(ProtoCrewMember.KerbalType.Crew);
+            Trace("crew: " + ced.name + " (" + ced.trait + "), " + string.Join(", ", new[] { jeb, val, bob, bill }.Select(c => c.name + " (" + c.trait + ")")));
             var colony = new List<Placed> {
                 new Placed { part = "BF.Platform.80m", parent = -1 },
                 new Placed { part = "BF.Habitat", parent = 0, parentNode = "cell01", myNode = "bottom", crew = new[] { jeb, val } },   // (-30,-30)
@@ -112,19 +125,27 @@ namespace BaseFoundationDev
                 new Placed { part = "BF.Platform.20m", parent = -1 },
                 new Placed { part = "BF.Workshop", parent = 0, parentNode = "top", myNode = "bottom" },
             };
+            // command center + corridor + habitat on their own deck, with no comms tower: control comes from the crew only
+            var command = new List<Placed> {
+                new Placed { part = "BF.Platform.80m", parent = -1 },
+                new Placed { part = "BF.CommandCenter", parent = 0, parentNode = "cell01", myNode = "bottom" },                     // (-30,-30)
+                new Placed { part = "BF.Corridor.20m", parent = 1, parentNode = "doorE", myNode = "endW" },
+                new Placed { part = "BF.Habitat", parent = 0, parentNode = "cell03", myNode = "bottom", crew = new[] { ced } },      // (10,-30)
+            };
             // The colony stands 4 m over the terrain so the drill string reaches into the ground.
             var bases = new List<ConfigNode> {
                 Base("BF colony", colony, kerbin, Lat, Lon, 4),
                 Base("BF deck40", deck40, kerbin, Lat + 0.0012, Lon - 0.0095, 4),
                 Base("BF vab40", vab40, kerbin, Lat - 0.009, Lon - 0.009, 4),
                 Base("BF deck20", deck20, kerbin, Lat + 0.009, Lon + 0.002, 4),
+                Base("BF command", command, kerbin, Lat - 0.0095, Lon + 0.008, 4),
             };
             yield return Fly(bases, 0);
             yield return new WaitForSecondsRealtime(3);
             foreach (var d in Object.FindObjectsOfType<PopupDialog>()) if (d != null) d.Dismiss();
 
-            var vessels = new[] { "BF colony", "BF deck40", "BF vab40", "BF deck20" }.Select(n => FlightGlobals.Vessels.FirstOrDefault(v => v.vesselName == n)).ToArray();
-            int[] expectParts = { colony.Count, deck40.Count, vab40.Count, deck20.Count };
+            var vessels = new[] { "BF colony", "BF deck40", "BF vab40", "BF deck20", "BF command" }.Select(n => FlightGlobals.Vessels.FirstOrDefault(v => v.vesselName == n)).ToArray();
+            int[] expectParts = { colony.Count, deck40.Count, vab40.Count, deck20.Count, command.Count };
             for (int i = 0; i < vessels.Length; i++)
             {
                 Vessel v = vessels[i];
@@ -227,6 +248,38 @@ namespace BaseFoundationDev
                 "relay tower connected, relay power " + (col.connection?.Comm != null ? col.connection.Comm.antennaRelay.power.ToString("E2") : "?"));
             lfox.StopResourceConverter(); harv.StopResourceConverter(); sci?.StopResourceConverter();
 
+            // ---- 6b. command center: corridor joint, crew transfer, control only with a kerbal aboard, CommNet
+            Vessel cv = vessels[4];
+            Part cmd = cv != null ? Find(cv, "BF.CommandCenter") : null, ccor = cv != null ? Find(cv, "BF.Corridor.20m") : null, chab = cv != null ? Find(cv, "BF.Habitat") : null;
+            if (Check(cmd != null && ccor != null && chab != null, "command base has command center, corridor, habitat"))
+            {
+                float dj = Vector3.Distance(NodeW(ccor, "endE"), NodeW(chab, "doorW"));
+                Check(dj < 0.05f, "command center corridor reaches the habitat's west door (" + R(dj, 3) + " m)");
+                Check(Vector3.Distance(NodeW(ccor, "endW"), NodeW(cmd, "doorE")) < 0.05f, "corridor meets the command center's east door");
+                Check(cv.FindPartModulesImplementing<ModuleCommand>().Count == 1, "command base: the command center is its only control point");
+                yield return new WaitForSecondsRealtime(1);
+                Trace("command base empty: controllable " + cv.IsControllable + ", level " + cv.CurrentControlLevel);
+                Check(!cv.IsControllable && cv.CurrentControlLevel == Vessel.ControlLevel.NONE, "command base not controllable with the command center empty (" + cv.CurrentControlLevel + ")");
+                yield return Transfer(ced, chab, ccor);
+                yield return Transfer(ced, ccor, cmd);
+                Check(cmd.protoModuleCrew.Contains(ced) && chab.protoModuleCrew.Count == 0, ced.name + " moved habitat -> corridor -> command center");
+                float tc = Time.realtimeSinceStartup + 10;
+                while (Time.realtimeSinceStartup < tc && !cv.IsControllable) yield return new WaitForSecondsRealtime(0.25f);
+                Check(cv.IsControllable && cv.CurrentControlLevel != Vessel.ControlLevel.NONE, "command base controllable with a kerbal in the command center (" + cv.CurrentControlLevel + ")");
+                if (!kerbalism)
+                {
+                    float cEnd = Time.realtimeSinceStartup + 15;
+                    while (Time.realtimeSinceStartup < cEnd && !(cv.connection?.IsConnected ?? false)) yield return new WaitForSecondsRealtime(0.5f);
+                }
+                Trace("command base commnet: canComm " + cv.connection?.CanComm + ", connected " + cv.connection?.IsConnected + ", signal " + cv.connection?.SignalStrength + ", hops " + cv.connection?.ControlPath?.Count);
+                Check(cv.connection != null && cv.connection.CanComm && (kerbalism || cv.connection.IsConnected), "command center connects to CommNet (" + cv.connection?.IsConnected + ")");
+                // manned control drops to PARTIAL_MANNED until CommNet has a link home
+                float tf = Time.realtimeSinceStartup + 5;
+                while (Time.realtimeSinceStartup < tf && cv.CurrentControlLevel != Vessel.ControlLevel.FULL) yield return new WaitForSecondsRealtime(0.25f);
+                Check(kerbalism || cv.CurrentControlLevel == Vessel.ControlLevel.FULL, "command base has full control once connected (" + cv.CurrentControlLevel + ")");
+                // the kerbal stays aboard: the shots below show the base as built
+            }
+
             // ---- 7. stability: nothing died, nothing moved
             var pose = vessels.Where(x => x != null).SelectMany(v => v.parts).ToDictionary(p => p, p => kerbin.transform.InverseTransformPoint(p.transform.position));
             yield return new WaitForSecondsRealtime(10);
@@ -239,7 +292,7 @@ namespace BaseFoundationDev
             SetNoon(kerbin);
             yield return new WaitForSecondsRealtime(2);
             var shots = new List<Part> { hab, gh, ws, silo, refi, drill, pwr, lab, comms, cor, Find(col, "BF.Corridor.10m"),
-                Find(vessels[2], "BF.AssemblyBuilding") };
+                Find(vessels[2], "BF.AssemblyBuilding"), cmd };
             foreach (Part p in shots.Where(x => x != null))
             {
                 Bounds b = PartBounds(p);
@@ -254,7 +307,7 @@ namespace BaseFoundationDev
             }
             // close-ups of the door/corridor joints (vestibule base must sit at plinth level, corridor floor flush)
             var joints = new List<KeyValuePair<string, Part>> { new KeyValuePair<string, Part>("joint_cor20", cor),
-                new KeyValuePair<string, Part>("joint_cor10", Find(col, "BF.Corridor.10m")), new KeyValuePair<string, Part>("joint_lab_gh", lab) };
+                new KeyValuePair<string, Part>("joint_cor10", Find(col, "BF.Corridor.10m")), new KeyValuePair<string, Part>("joint_lab_gh", lab), new KeyValuePair<string, Part>("joint_cmd", ccor) };
             foreach (var j in joints.Where(x => x.Value != null))
             {
                 FlightCamera.fetch.SetTargetPart(j.Value);

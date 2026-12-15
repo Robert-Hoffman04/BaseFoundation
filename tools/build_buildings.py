@@ -1341,6 +1341,73 @@ def build_assembly():
     return m
 
 
+def build_command():
+    m = Model("BF_CommandCenter")
+    x0, x1, y0, y1 = -7.0, 7.0, -7.0, 7.0
+    plinth(m, x0 - 0.5, x1 + 0.5, y0 - 0.5, y1 + 0.5)
+    zr = walls_with_windows(m, x0, x1, y0, y1, 2, door_gap=1.8, vest_gap=2.4)
+    box(m, "accent", x0 - 0.06, x1 + 0.06, y0 - 0.06, y1 + 0.06, 0.4, 0.9, tile=4.0, top=False)
+    # main entrance canopy on the south face
+    box(m, "metal", -2.5, 2.5, y0 - 2.0, y0, 3.2, 3.45, tile=2.0, bottom=True)
+    for px in (-2.3, 2.3):
+        beam(m, "metal", (px, y0 - 1.85, 0.4), (px, y0 - 1.85, 3.2), 0.2)
+    decal(m, "hatch", -1.2, y0, 1.2, y0, 0.45, 3.0, out=0.04)
+    door_frame(m, -1.35, y0, 1.35, y0, 0.4, 3.1, out=0.0, w=0.25)
+    lamp(m, (0, y0 - 1.9, 3.1), 0.16)
+    vestibule(m, 1, x1, 0.4)
+    vestibule(m, -1, -x0, 0.4)
+    parapet_rail(m, x0, x1, y0, y1, zr)
+    # control room: sill wall, then glazing that leans outward like a tower cab, under an overhanging roof
+    hb, ht = 5.0, 6.0
+    zb, zt = zr + 0.9, zr + 4.1
+    box(m, "panel", -hb, hb, -hb, hb, zr, zb, tile=2.0)
+    box(m, "accent", -hb - 0.06, hb + 0.06, -hb - 0.06, hb + 0.06, zb - 0.35, zb - 0.05, tile=2.0, top=False)
+    m.collider((0, 0, (zr + zt) / 2), (2 * hb, 2 * hb, zt - zr))
+    panes = 6
+    for k in range(4):
+        with m.xform(rot_z(k * math.pi / 2)):
+            p0, p1, p2, p3 = (-hb, -hb, zb), (hb, -hb, zb), (ht, -ht, zt), (-ht, -ht, zt)
+            n = norm(cross(sub(p1, p0), sub(p3, p0)))
+            m.quad("glass", p0, p1, p2, p3, uv=[(0, 0), (panes / 4.0, 0), (panes / 4.0, 1), (0, 1)], n=n)
+            o = mul(n, 0.1)
+            for i in range(1, panes):
+                t = i / panes
+                beam(m, "metal", add(add(p0, mul(sub(p1, p0), t)), o), add(add(p3, mul(sub(p2, p3), t)), o), 0.12, 0.1)
+            # corner post along the frustum edge
+            beam(m, "metal", p1, p2, 0.22, 0.22)
+    box(m, "metal", -ht - 0.4, ht + 0.4, -ht - 0.4, ht + 0.4, zt, zt + 0.45, tile=4.0, bottom=True)
+    zc = zt + 0.45
+    box(m, "accent", -ht - 0.46, ht + 0.46, -ht - 0.46, ht + 0.46, zt + 0.1, zt + 0.35, tile=2.0, top=False)
+    # roof: lattice antenna mast with whips, a tracking dish on a pedestal, HVAC, beacons
+    truss_mast(m, "accent", 3.6, 3.6, zc, zc + 9.0, 0.7, 0.3, 6, 0.12)
+    pipe(m, "metal", (3.6, 3.6, zc + 9.0), (3.6, 3.6, zc + 13.0), 0.08)
+    lamp(m, (3.6, 3.6, zc + 13.2), 0.2)
+    for z in (zc + 4.0, zc + 7.0):
+        beam(m, "metal", (2.4, 3.6, z), (4.8, 3.6, z), 0.08)
+    cylinder(m, "metal", 0.35, zc, zc + 1.6, 12, -3.2, -3.2)
+    with m.xform(mat_mul(rot_z(0.8), rot_x(0.75)), (-3.2, -3.2, zc + 2.1)):
+        prof = [(0.0, 0.0), (0.9, 0.08), (1.6, 0.3), (2.1, 0.6)]
+        lathe(m, "panel", prof, 24)
+        lathe(m, "metal", prof, 24, inside=True)
+        for k in range(3):
+            a = 2 * math.pi * k / 3
+            beam(m, "metal", (1.9 * math.cos(a), 1.9 * math.sin(a), 0.52), (0, 0, 1.7), 0.05)
+        cylinder(m, "accent", 0.15, 1.6, 1.85, 10)
+    box(m, "metal", -3.6, -2.8, -3.6, -2.8, zc + 1.6, zc + 2.0, tile=1.0)
+    roof_unit(m, -3.0, 3.4, zc, 2.4, 1.6, 1.0)
+    roof_unit(m, 3.2, -3.4, zc, 2.0, 1.6, 0.8)
+    for sx in (-1, 1):
+        lamp(m, (sx * ht, -ht - 0.2, zc + 0.25), 0.15)
+    # access ladder on the north face up to the main roof
+    for lx in (-0.4, 0.4):
+        beam(m, "metal", (lx, y1 + 0.35, 0.4), (lx, y1 + 0.35, zr + 1.0), 0.08)
+    z = 0.8
+    while z < zr:
+        beam(m, "metal", (-0.4, y1 + 0.35, z), (0.4, y1 + 0.35, z), 0.06)
+        z += 0.35
+    return m
+
+
 def build_corridor(L):
     m = Model(f"BF_Corridor_{int(L)}m")
     h = L / 2
@@ -1400,7 +1467,7 @@ def main():
     for name, fn in TEXTURES.items():
         write_png(os.path.join(OUT, name + ".png"), fn())
     for b in (build_habitat, build_greenhouse, build_workshop, build_silo, build_refinery, build_drill,
-              build_power, build_lab, build_comms, build_assembly):
+              build_power, build_lab, build_comms, build_assembly, build_command):
         write_model(b())
     write_model(build_corridor(10.0))
     write_model(build_corridor(20.0))

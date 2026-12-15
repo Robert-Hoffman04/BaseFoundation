@@ -6,6 +6,9 @@
   and radiators), Deep Drill Rig (drill string reaches below the deck), Power Station (40 EC/s, 40,000 EC battery),
   Research Laboratory (6 crew, science lab), Relay Comms Tower (42 m) and a Vehicle Assembly Building (40x40 m,
   structural only).
+- Base Command Center (20x20 m, two storeys plus a sloped-glass control room, roof dish and antenna mast): a crewed
+  control point (1 kerbal minimum, 6 seats, hibernation), SAS level 3, KerbNet, a direct antenna and a 600 EC battery.
+  Corridor airlocks on east and west. With Kerbalism it gets habitat volume and panorama/call-home comfort.
 - Pressurised corridors (10 m and 20 m) that join building airlocks; they carry crew and resources and chain end to end.
 - BF-40 and BF-80 decks get one top node per 20 m cell (4 and 16) for buildings; the old centre top node is kept.
 - Kerbalism support (only when installed): habitat volumes and comfort, a working greenhouse, ore-to-water refining
