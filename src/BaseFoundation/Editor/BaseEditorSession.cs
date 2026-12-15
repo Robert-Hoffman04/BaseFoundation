@@ -45,6 +45,15 @@ namespace BaseFoundation.Editor
             }
         }
 
+        /// <summary>A frame at an exact world pose (editing an existing base: its anchored root's pose).</summary>
+        public ModuleShipyardPort(Vessel v, Part anchor, Vector3 pos, Quaternion rot)
+        {
+            vessel = v;
+            part = anchor;
+            origin = pos;
+            rotation = rot;
+        }
+
         public void GetFrame(out Vector3 pos, out Quaternion rot) { pos = origin; rot = rotation; }
         public void GetDesignFrame(out Vector3 pos, out Quaternion rot) { pos = origin; rot = rotation; }
         public bool TryBuildArea(out Vector3 lo, out Vector3 hi) { lo = new Vector3(-20, 0, -20); hi = new Vector3(20, 20, 20); return true; }
@@ -203,6 +212,12 @@ namespace BaseFoundation.Editor
         public static string WriteStartCraft(ModuleShipyardPort port, ConfigNode existing)
         {
             string path = Path.Combine(Path.GetTempPath(), "BaseFoundation_PlanetRoot.craft");
+            if (existing != null)
+            {
+                // Editing a base (KSPShipyard's reopen path): the design, proxy root first, is the start craft.
+                existing.CreateCopy().Save(path);
+                return path;
+            }
             string craft =
                 "ship = Planetary Base\n" +
                 "version = 1.12.5\n" +
@@ -240,20 +255,13 @@ namespace BaseFoundation.Editor
         {
             var el = EditorLogic.fetch;
             if (el == null || el.ship == null || el.ship.Parts.Count == 0) return;
-            double far = FarthestPart(el.ship);
-            if (far > LimitRadius && LimitBody != null)
-            {
-                ScreenMessages.PostScreenMessage(
-                    $"Base parts must stay within {LimitRadius:0} m of the construction rig (farthest is {far:0} m). Move them closer to launch.",
-                    6f, ScreenMessageStyle.UPPER_CENTER);
-                return;
-            }
             Part root = el.ship.Parts[0];
             root.name = "BaseFoundation_PlanetRoot";
             if (EditorHost.Frame != null)
                 root.transform.SetPositionAndRotation(EditorHost.Frame.position, EditorHost.Frame.rotation);
-            foreach (var r in root.GetComponentsInChildren<Renderer>(true)) r.enabled = false;
-            foreach (var c in root.GetComponentsInChildren<Collider>(true)) c.enabled = false;
+            // Only the root's own meshes: an edited base's parts are the root's transform children in the editor.
+            foreach (var r in root.GetComponentsInChildren<Renderer>(true)) if (r.GetComponentInParent<Part>() == root) r.enabled = false;
+            foreach (var c in root.GetComponentsInChildren<Collider>(true)) if (c.GetComponentInParent<Part>() == root) c.enabled = false;
             PlanetRoot = root;
         }
 
@@ -286,7 +294,7 @@ namespace BaseFoundation.Editor
                 if (el.exitBtn != null)
                 {
                     el.exitBtn.onClick.RemoveAllListeners();
-                    el.exitBtn.onClick.AddListener(() => EditorHost.Close("exit button"));
+                    el.exitBtn.onClick.AddListener(() => EditorHost.Close("exit button", BaseEdit.Current != null ? (Action)BaseEdit.AfterExit : null));
                 }
                 if (el.launchBtn != null)
                 {
@@ -340,10 +348,19 @@ namespace BaseFoundation.Editor
             list.Refresh();
         }
 
+        /// <summary>Opens the editor on an existing anchored base at its exact pose (editor root = the base's root).</summary>
+        internal static bool OpenEdit(ModuleShipyardPort port, ConfigNode design)
+        {
+            if (EditorHost.Hosting) return false;
+            LimitBody = null;
+            return EditorHost.Open(port, design);
+        }
+
         public static void LaunchAnchored()
         {
             var el = EditorLogic.fetch;
             if (el == null || el.ship == null || el.ship.Parts.Count == 0) return;
+            if (BaseEdit.Current != null) { BaseEdit.Current.Launch(el); return; }
             double far = FarthestPart(el.ship);
             if (far > LimitRadius && LimitBody != null)
             {

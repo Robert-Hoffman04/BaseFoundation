@@ -1419,6 +1419,86 @@ def build_command():
     return m
 
 
+def build_office():
+    """Construction office: a site office block with drafting-room glazing, a plan-store annex and a roof tower crane."""
+    m = Model("BF_ConstructionOffice")
+    x0, x1, y0, y1 = -6.0, 6.0, -7.0, 7.0
+    plinth(m, x0 - 0.5, x1 + 0.5, y0 - 0.5, y1 + 0.5)
+    zr = walls_with_windows(m, x0, x1, y0, y1, 2, door_gap=1.8, vest_gap=2.4)
+    # hazard band at the foot of the walls marks a works building
+    box(m, "hazard", x0 - 0.06, x1 + 0.06, y0 - 0.06, y1 + 0.06, 0.4, 0.9, tile=4.0, top=False)
+    # main entrance canopy on the south face
+    box(m, "metal", -2.5, 2.5, y0 - 2.0, y0, 3.2, 3.45, tile=2.0, bottom=True)
+    for px in (-2.3, 2.3):
+        beam(m, "metal", (px, y0 - 1.85, 0.4), (px, y0 - 1.85, 3.2), 0.2)
+    decal(m, "hatch", -1.2, y0, 1.2, y0, 0.45, 3.0, out=0.04)
+    door_frame(m, -1.35, y0, 1.35, y0, 0.4, 3.1, out=0.0, w=0.25)
+    lamp(m, (0, y0 - 1.9, 3.1), 0.16)
+    # airlock vestibules to the corridor nodes (same heights as the Habitat: plinth top 0.4)
+    vestibule(m, 1, x1, 0.4)
+    vestibule(m, -1, x0, 0.4)
+    # plan-store annex on the north face, one storey
+    box(m, "ribbed", -3.5, 3.5, y1 - 0.5, y1 + 2.4, 0.4, 3.6, tile=2.0, col=True)
+    box(m, "metal", -3.75, 3.75, y1 - 0.1, y1 + 2.65, 3.6, 3.85, tile=2.0, bottom=True)
+    window_band(m, 3.5 - 0.8, y1 + 2.4, -3.5 + 0.8, y1 + 2.4, 1.5, 2.7)
+    # roof: parapet, site cabin (drafting room), HVAC, tower crane
+    parapet_rail(m, x0, x1, y0, y1, zr)
+    cx0, cx1, cy0, cy1 = -5.0, -0.5, -6.0, -1.5
+    zc = zr + 3.0
+    box(m, "panel", cx0, cx1, cy0, cy1, zr, zc, tile=2.0, col=True)
+    window_band(m, cx0 + 0.5, cy0, cx1 - 0.5, cy0, zr + 1.0, zr + 2.4)
+    window_band(m, cx1, cy0 + 0.5, cx1, cy1 - 0.5, zr + 1.0, zr + 2.4)
+    box(m, "metal", cx0 - 0.2, cx1 + 0.2, cy0 - 0.2, cy1 + 0.2, zc, zc + 0.25, tile=2.0, bottom=True)
+    lamp(m, (cx0 + 0.3, cy0 - 0.25, zc + 0.45), 0.15)
+    roof_unit(m, -3.0, 3.5, zr, 2.4, 1.6, 1.0)
+    # tower crane on the north-east roof corner
+    tx, ty = 3.2, 3.6
+    zb = zr
+    box(m, "concrete", tx - 1.3, tx + 1.3, ty - 1.3, ty + 1.3, zb, zb + 0.5, tile=2.0, col=True)
+    zt = zb + 0.5 + 12.0
+    truss_mast(m, "hazard", tx, ty, zb + 0.5, zt, 0.75, 0.75, 8, 0.14)
+    # slewing ring and cab
+    cylinder(m, "metal", 1.0, zt, zt + 0.4, 20, tx, ty, bottom=True)
+    zs = zt + 0.4
+    box(m, "accent", tx + 0.6, tx + 1.9, ty - 1.1, ty - 0.1, zs - 1.6, zs - 0.05, tile=1.0)
+    window_band(m, tx + 1.9, ty - 1.0, tx + 1.9, ty - 0.2, zs - 1.4, zs - 0.4, pane=0.8)
+    # jib (towards -X over the building, slewed 0.5 rad) and counter-jib
+    with m.xform(rot_z(0.5), (tx, ty, zs)):
+        L, Lc = 14.0, 6.0
+        for yy in (-0.45, 0.45):
+            beam(m, "hazard", (0.6, yy, 0.0), (-L, yy, 0.0), 0.14)
+        beam(m, "hazard", (0.6, 0.0, 1.0), (-L, 0.0, 0.25), 0.12)
+        n = 12
+        for i in range(n + 1):
+            x = 0.6 - (0.6 + L) * i / n
+            ztop = 1.0 - 0.75 * i / n
+            for yy in (-0.45, 0.45):
+                beam(m, "hazard", (x, yy, 0.0), (x, 0.0, ztop), 0.06)
+            beam(m, "hazard", (x, -0.45, 0.0), (x, 0.45, 0.0), 0.06)
+        for yy in (-0.4, 0.4):
+            beam(m, "metal", (0.6, yy, 0.0), (Lc, yy, 0.0), 0.16)
+        box(m, "concrete", Lc - 2.2, Lc - 0.2, -0.8, 0.8, -0.9, -0.1, tile=1.0)  # counterweight
+        # A-frame and pendant ties
+        beam(m, "metal", (0.0, 0.0, 0.0), (0.0, 0.0, 3.0), 0.2)
+        pipe(m, "metal", (0.0, 0.0, 3.0), (-L * 0.65, 0.0, 0.5), 0.04)
+        pipe(m, "metal", (0.0, 0.0, 3.0), (Lc - 1.0, 0.0, 0.0), 0.04)
+        lamp(m, (0.0, 0.0, 3.2), 0.2)
+        # trolley, cable and hook block
+        hx = -L * 0.7
+        box(m, "metal", hx - 0.5, hx + 0.5, -0.55, 0.55, -0.35, -0.08, tile=1.0)
+        pipe(m, "metal", (hx, 0.0, -0.35), (hx, 0.0, -6.0), 0.03)
+        box(m, "accent", hx - 0.3, hx + 0.3, -0.25, 0.25, -6.7, -6.0, tile=1.0)
+        lathe(m, "metal", [(0.0, -7.4), (0.18, -7.3), (0.12, -6.7)], 10, hx, 0.0)
+    # access ladder on the east face up to the main roof (clear of the vestibule)
+    for ly in (4.6, 5.4):
+        beam(m, "metal", (x1 + 0.35, ly, 0.4), (x1 + 0.35, ly, zr + 1.0), 0.08)
+    z = 0.8
+    while z < zr:
+        beam(m, "metal", (x1 + 0.35, 4.6, z), (x1 + 0.35, 5.4, z), 0.06)
+        z += 0.35
+    return m
+
+
 def build_corridor(L):
     m = Model(f"BF_Corridor_{int(L)}m")
     h = L / 2
@@ -1729,7 +1809,7 @@ def main():
     for name, fn in TEXTURES.items():
         write_png(os.path.join(OUT, name + ".png"), fn())
     for b in (build_habitat, build_greenhouse, build_workshop, build_silo, build_refinery, build_drill,
-              build_power, build_lab, build_comms, build_assembly, build_command):
+              build_power, build_lab, build_comms, build_assembly, build_command, build_office):
         write_model(b())
     write_model(build_corridor(10.0))
     write_model(build_corridor(20.0))

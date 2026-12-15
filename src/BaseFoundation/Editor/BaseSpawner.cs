@@ -60,10 +60,10 @@ namespace BaseFoundation.Editor
             v.vesselType = VesselType.Base;
 
             // Keep the invisible PlanetRoot proxy hidden and non-collidable in flight if present.
-            if (v.rootPart != null && v.rootPart.name == "BaseFoundation_PlanetRoot")
+            if (v.rootPart != null && (v.rootPart.name == "BaseFoundation_PlanetRoot" || BaseEdit.IsProxy(v.rootPart)))
             {
-                foreach (var r in v.rootPart.GetComponentsInChildren<Renderer>(true)) r.enabled = false;
-                foreach (var c in v.rootPart.GetComponentsInChildren<Collider>(true)) c.enabled = false;
+                foreach (var r in v.rootPart.GetComponentsInChildren<Renderer>(true)) if (r.GetComponentInParent<Part>() == v.rootPart) r.enabled = false;
+                foreach (var c in v.rootPart.GetComponentsInChildren<Collider>(true)) if (c.GetComponentInParent<Part>() == v.rootPart) c.enabled = false;
             }
 
             // Immediately anchor the newly spawned base at its exact world pose.
