@@ -23,6 +23,7 @@ namespace BaseFoundationDev
             else if (words[0] == "editor") go.AddComponent<EditorTest>();
             else if (words[0] == "perf") go.AddComponent<PerfTest>();
             else if (words[0] == "foundation") go.AddComponent<FoundationTest>();
+            else if (words[0] == "buildings") go.AddComponent<BuildingTest>();
             else Debug.Log("[BaseFoundationDev] unknown test " + words[0]);
         }
     }

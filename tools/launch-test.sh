@@ -13,14 +13,14 @@ KSPVFS="$PROJECTS/KSPLauncher/graphical-launcher-test-v2/kspvfs/target/debug/ksp
 WATCHDOG="$PROJECTS/KSPShipyard/tools/watchdog.sh"
 MATCH="$I/"
 RUN="$REPO/runs/$(date +%Y%m%d-%H%M%S)"
-U="$I/state/root-upper"; L="$U/KSP.log"; T="$U/basefoundation-trace.txt"
+U="$I/game"; L="$U/KSP.log"; T="$U/basefoundation-trace.txt"
 host() { if command -v flatpak-spawn >/dev/null 2>&1; then flatpak-spawn --host --directory=/ "$@"; else "$@"; fi; }
 ours() { host sh -c 'for p in $(pgrep -f "[K]SP_x64.exe"); do tr "\0" "\n" </proc/$p/environ 2>/dev/null | grep -qF "$1" && echo $p; done' _ "$MATCH"; }
 [ -z "$(ours)" ] || { echo "$NAME already running" >&2; exit 1; }
 mkdir -p "$RUN" "$U" "$I/prefix"
 cp "$REPO/tools/instances/$NAME.toml" "$I/instance.toml"
 # kspvfs leaves a 0-byte mount point for single-file mappings; a stale one makes KSP's plugin loading fail.
-find "$I/state/GameData" -maxdepth 1 -name '*.dll' -size 0 -print -delete 2>/dev/null
+find "$I/game/GameData" -maxdepth 1 -name '*.dll' -size 0 -print -delete 2>/dev/null
 rm -f "$I/mods.lock.json"
 if [ -n "${FULLMODS:-}" ]; then
   python3 - "$PROJECTS/KSPLauncher/graphical-launcher-test-v2/data/instances/with-mod/mods.lock.json" "$I/instance.toml" "$I/mods.lock.json" <<'EOF'

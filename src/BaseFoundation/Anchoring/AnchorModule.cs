@@ -81,6 +81,8 @@ namespace BaseFoundation.Anchoring
             {
                 vessel.permanentGroundContact = false;
                 vessel.Landed = false;
+                if (!vessel.packed && vessel.orbitDriver != null && vessel.orbitDriver.updateMode == OrbitDriver.UpdateMode.IDLE)
+                    vessel.orbitDriver.updateMode = OrbitDriver.UpdateMode.TRACK_Phys;
             }
         }
 
@@ -91,6 +93,11 @@ namespace BaseFoundation.Anchoring
             if (!IsAnchored || vessel == null || !vessel.loaded || vessel.rootPart == null) return;
             PinVesselState();
             if (vessel.packed) return;
+            // With a kinematic root, OrbitDriver.TrackRigidbody (TRACK_Phys) never refreshes its velocity and re-swizzles the
+            // stale one every frame, so srf_velocity flips between 0 and ~186 m/s and drills report "drill moving".
+            // IDLE (KSP's own mode for landed vessels on rails) takes the body's rotating-frame velocity instead: at rest.
+            if (vessel.orbitDriver != null && vessel.orbitDriver.updateMode == OrbitDriver.UpdateMode.TRACK_Phys)
+                vessel.orbitDriver.updateMode = OrbitDriver.UpdateMode.IDLE;
 
             bool pin = false;
             if (layoutDirty) { CaptureLayout(); pin = true; }

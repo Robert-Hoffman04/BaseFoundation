@@ -8,6 +8,9 @@ A Kerbal Space Program 1.12 mod for building planetary surface bases.
 
 ## Status
 Early development.
+- **Buildings:** habitat, greenhouse, workshop, silo, refinery, drill rig, power station, research lab, comms tower,
+  assembly building and corridors that snap onto the 20 m cells of the foundation decks. They work in a stock game;
+  Kerbalism and B9PartSwitch add life support and tank switching when installed.
 - **Anchoring (internal):** `BaseFoundation.Anchoring.Anchor` pins a vessel's root part to a lat/lon/altitude
   and orientation on a body. All parts become kinematic (no gravity, forces, joint flex, or impact damage) but keep
   their colliders, so normal craft can drive on/collide with them. State persists in the save. Not player-facing.
