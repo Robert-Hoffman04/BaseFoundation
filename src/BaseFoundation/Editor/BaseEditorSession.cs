@@ -25,10 +25,10 @@ namespace BaseFoundation.Editor
         private Vector3 origin;
         private Quaternion rotation;
 
-        public ModuleShipyardPort(Vessel v)
+        public ModuleShipyardPort(Vessel v, Part anchor = null)
         {
             vessel = v;
-            part = v != null ? v.rootPart : null;
+            part = anchor != null ? anchor : (v != null ? v.rootPart : null);
             if (v != null && v.mainBody != null)
             {
                 var body = v.mainBody;
@@ -150,13 +150,54 @@ namespace BaseFoundation.Editor
         {
             if (EditorHost.Hosting) return false;
             if (!HighLogic.LoadedSceneIsFlight || FlightGlobals.ActiveVessel == null) return false;
+            LimitBody = null;
             return EditorHost.Open(new ModuleShipyardPort(FlightGlobals.ActiveVessel));
+        }
+
+        /// <summary>
+        /// Opens the editor centred on <paramref name="anchor"/>'s ground position. Parts may only be launched within
+        /// <paramref name="radius"/> metres (horizontal) of that point; radius &lt;= 0 means unlimited.
+        /// </summary>
+        public static bool Open(Part anchor, double radius)
+        {
+            if (EditorHost.Hosting) return false;
+            if (!HighLogic.LoadedSceneIsFlight || anchor == null || anchor.vessel == null) return false;
+            var body = anchor.vessel.mainBody;
+            Vector3d wp = anchor.transform.position;
+            LimitBody = radius > 0 ? body : null;
+            LimitLat = body.GetLatitude(wp);
+            LimitLon = body.GetLongitude(wp);
+            LimitRadius = radius;
+            if (EditorHost.Open(new ModuleShipyardPort(anchor.vessel, anchor))) return true;
+            LimitBody = null;
+            return false;
         }
 
         public static void Toggle()
         {
-            if (EditorHost.Hosting) EditorHost.Close("hotkey");
+            if (EditorHost.Hosting) EditorHost.Close("toggle");
             else Open();
+        }
+
+        // Placement limit for the current session (set by Open(Part, double); cleared by the parameterless Open).
+        private static CelestialBody LimitBody;
+        private static double LimitLat, LimitLon, LimitRadius;
+
+        /// <summary>Largest horizontal distance (m) from the limit centre over all placed design parts, or 0.</summary>
+        private static double FarthestPart(ShipConstruct ship)
+        {
+            if (LimitBody == null) return 0;
+            Vector3d c = LimitBody.GetWorldSurfacePosition(LimitLat, LimitLon, LimitBody.TerrainAltitude(LimitLat, LimitLon, true));
+            Vector3d up = (c - LimitBody.position).normalized;
+            double worst = 0;
+            foreach (var p in ship.Parts)
+            {
+                if (p == null || p == PlanetRoot) continue;
+                Vector3d d = (Vector3d)p.transform.position - c; // editor parts live in world space (see LaunchAnchored)
+                d -= up * Vector3d.Dot(d, up);
+                worst = Math.Max(worst, d.magnitude);
+            }
+            return worst;
         }
 
         public static string WriteStartCraft(ModuleShipyardPort port, ConfigNode existing)
@@ -199,6 +240,14 @@ namespace BaseFoundation.Editor
         {
             var el = EditorLogic.fetch;
             if (el == null || el.ship == null || el.ship.Parts.Count == 0) return;
+            double far = FarthestPart(el.ship);
+            if (far > LimitRadius && LimitBody != null)
+            {
+                ScreenMessages.PostScreenMessage(
+                    $"Base parts must stay within {LimitRadius:0} m of the construction rig (farthest is {far:0} m). Move them closer to launch.",
+                    6f, ScreenMessageStyle.UPPER_CENTER);
+                return;
+            }
             Part root = el.ship.Parts[0];
             root.name = "BaseFoundation_PlanetRoot";
             if (EditorHost.Frame != null)
@@ -283,7 +332,8 @@ namespace BaseFoundation.Editor
             }
 
             Func<AvailablePart, bool> allow = PartFilter
-                ?? (ap => ap != null && ap.name != null && ap.name.StartsWith("BF.", StringComparison.OrdinalIgnoreCase));
+                ?? (ap => ap != null && ap.name != null && ap.name.StartsWith("BF.", StringComparison.OrdinalIgnoreCase)
+                    && !Parts.ModuleBaseConstructionRig.IsRig(ap));
 
             activePartFilter = new EditorPartListFilter<AvailablePart>("BaseFoundation_PartFilter", allow);
             list.ExcludeFilters.AddFilter(activePartFilter);
@@ -294,6 +344,14 @@ namespace BaseFoundation.Editor
         {
             var el = EditorLogic.fetch;
             if (el == null || el.ship == null || el.ship.Parts.Count == 0) return;
+            double far = FarthestPart(el.ship);
+            if (far > LimitRadius && LimitBody != null)
+            {
+                ScreenMessages.PostScreenMessage(
+                    $"Base parts must stay within {LimitRadius:0} m of the construction rig (farthest is {far:0} m). Move them closer to launch.",
+                    6f, ScreenMessageStyle.UPPER_CENTER);
+                return;
+            }
 
             Part root = el.ship.Parts[0];
             Vector3 worldPos = root.transform.position;

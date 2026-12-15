@@ -716,30 +716,30 @@ def make_obj(name, pos=(0.0, 0.0, 0.0), rot=(1.0, 0.0, 0.0, 0.0)):
     return o
 
 
-def write_model(model):
-    validate(model)
-    m = mu.Mu(model.name)
-    root = make_obj(model.name)
-    tex_names = sorted({t for mat in model.parts for t in MATERIALS[mat][1:] if t})
-    tex_index = {t: i for i, t in enumerate(tex_names)}
-    mats = []
+def mesh_objects(model, mats, mat_index, tex_index, owner, prefix=""):
+    """Child objects for a model's meshes, colliders and empties. Materials are appended to the shared mats list (one
+    per material name, named after owner) and looked up through mat_index."""
     children = []
     for mat in sorted(model.parts):
         verts, uvs, normals, tris = model.parts[mat]
         shader, main, emit = MATERIALS[mat]
-        mm = mu.MuMaterial()
-        mm.name, mm.shaderName = model.name + "_" + mat, shader
-        mm.colorProperties = {"_Color": (1.0, 1.0, 1.0, 1.0)}
-        if "Specular" in shader:
-            mm.colorProperties["_SpecColor"] = (0.35, 0.35, 0.35, 1.0)
-            mm.floatProperties3 = {"_Shininess": 0.35 if mat != "window" else 0.8}
-        t = mu.MuMatTex(); t.index, t.scale, t.offset = tex_index[main], (1.0, 1.0), (0.0, 0.0)
-        mm.textureProperties = {"_MainTex": t}
-        if emit:
-            e = mu.MuMatTex(); e.index, e.scale, e.offset = tex_index[emit], (1.0, 1.0), (0.0, 0.0)
-            mm.textureProperties["_Emissive"] = e
-            mm.colorProperties["_EmissiveColor"] = (1.0, 1.0, 1.0, 1.0)
-        mats.append(mm)
+        if mat in mat_index:
+            mi = mat_index[mat]
+        else:
+            mm = mu.MuMaterial()
+            mm.name, mm.shaderName = owner + "_" + mat, shader
+            mm.colorProperties = {"_Color": (1.0, 1.0, 1.0, 1.0)}
+            if "Specular" in shader:
+                mm.colorProperties["_SpecColor"] = (0.35, 0.35, 0.35, 1.0)
+                mm.floatProperties3 = {"_Shininess": 0.35 if mat != "window" else 0.8}
+            t = mu.MuMatTex(); t.index, t.scale, t.offset = tex_index[main], (1.0, 1.0), (0.0, 0.0)
+            mm.textureProperties = {"_MainTex": t}
+            if emit:
+                e = mu.MuMatTex(); e.index, e.scale, e.offset = tex_index[emit], (1.0, 1.0), (0.0, 0.0)
+                mm.textureProperties["_Emissive"] = e
+                mm.colorProperties["_EmissiveColor"] = (1.0, 1.0, 1.0, 1.0)
+            mats.append(mm)
+            mi = mat_index[mat] = len(mats) - 1
         # Split into chunks below Unity's 65k-vertex limit (whole triangles kept together, verts are per-face anyway).
         chunk_tris, start = [], 0
         def flush(ts, idx):
@@ -752,10 +752,10 @@ def write_model(model):
             mesh.uvs = [uvs[i] for i in used]
             mesh.normals = [normals[i] for i in used]
             mesh.submeshes = [[(remap[a], remap[b], remap[c]) for a, b, c in ts]]
-            o = make_obj(f"{mat}{idx}")
+            o = make_obj(f"{prefix}{mat}{idx}")
             o.shared_mesh = mesh
             o.renderer = mu.MuRenderer()
-            o.renderer.materials = [len(mats) - 1]
+            o.renderer.materials = [mi]
             children.append(o)
         cur, curv, idx = [], set(), 0
         for tr in tris:
@@ -765,7 +765,7 @@ def write_model(model):
                 flush(cur, idx); idx += 1; cur, curv = [], set()
         flush(cur, idx)
     for i, (c, s) in enumerate(model.colliders):
-        o = make_obj(f"col{i}")
+        o = make_obj(f"{prefix}col{i}")
         o.collider = mu.MuColliderBox(True)
         o.collider.isTrigger = 0
         o.collider.size = s
@@ -773,6 +773,17 @@ def write_model(model):
         children.append(o)
     for name, pos, q in model.empties:
         children.append(make_obj(name, pos, q))
+    return children
+
+
+def write_model(model):
+    validate(model)
+    m = mu.Mu(model.name)
+    root = make_obj(model.name)
+    tex_names = sorted({t for mat in model.parts for t in MATERIALS[mat][1:] if t})
+    tex_index = {t: i for i, t in enumerate(tex_names)}
+    mats = []
+    children = mesh_objects(model, mats, {}, tex_index, model.name)
     root.children = children
     texs = []
     for tn in tex_names:
@@ -1461,6 +1472,257 @@ def build_corridor(L):
         lamp(m, (x, 0.0, 3.35), 0.12)
     return m
 
+# ----------------------------------------------------------------------------------------------- construction rig
+# BF_ConstructionRig: a folding mobile construction center. Unlike the buildings it is a hierarchy of hinged pieces
+# (each a Model in its own pivot frame) driven by one legacy Animation clip for stock ModuleAnimateGeneric.
+# Folded envelope (Blender coords, origin at the envelope centre): X +-1.1, Y +-0.9, Z +-1.0 (2.2 x 1.8 x 2.0 m).
+RIG_ANIM = "BF_RigDeploy"
+RIG_LEN = 5.0  # seconds
+RIG_ENV = ((-1.1, 1.1), (-0.9, 0.9), (-1.0, 1.0))
+BOOM_UP = math.radians(-55)  # about Y: raises the +X tip
+LEG_OUT = math.radians(40)
+JIB_RUN = 1.3
+LEG_RUN = 0.8
+
+
+class Piece:
+    """A transform in the rig hierarchy. pos is in the parent's frame; anim(t) -> (angle about axis, offset) in it."""
+
+    def __init__(self, name, pos, model, axis=(0, 1, 0), anim=None, children=()):
+        self.name, self.pos, self.model, self.axis, self.anim = name, pos, model, axis, anim
+        self.children = list(children)
+
+    def local(self, t):
+        a, off = self.anim(t) if self.anim else (0.0, (0, 0, 0))
+        return axis_angle(self.axis, a), add(self.pos, off)
+
+
+def axis_angle(ax, a):
+    x, y, z = norm(ax)
+    c, s, C = math.cos(a), math.sin(a), 1 - math.cos(a)
+    return ((c + x * x * C, x * y * C - z * s, x * z * C + y * s),
+            (y * x * C + z * s, c + y * y * C, y * z * C - x * s),
+            (z * x * C - y * s, z * y * C + x * s, c + z * z * C))
+
+
+def ease(t, t0, t1):
+    u = min(1.0, max(0.0, (t - t0) / (t1 - t0)))
+    return u * u * (3 - 2 * u)
+
+
+def rig_chassis():
+    m = Model("chassis")
+    box(m, "panel", -0.95, 0.95, -0.8, 0.8, -0.85, 0.15, tile=2.0, bottom=True)
+    box(m, "metal", -0.85, 0.85, -0.75, 0.75, -1.0, -0.85, tile=2.0, top=False, bottom=True)
+    box(m, "metal", -0.9, 0.9, -0.75, 0.75, 0.15, 0.2, tile=2.0)
+    decal(m, "hazard", -0.8, -0.8, 0.8, -0.8, -0.78, -0.6, out=0.03, urep=4.0)
+    decal(m, "hazard", 0.8, 0.8, -0.8, 0.8, -0.78, -0.6, out=0.03, urep=4.0)
+    decal(m, "hatch", -0.35, -0.8, 0.35, -0.8, -0.5, 0.05, out=0.03)
+    decal(m, "solar", 0.75, 0.8, -0.75, 0.8, -0.5, 0.05, out=0.03, urep=2.0)
+    for sx in (-1, 1):  # leg hinge plates on the end walls
+        for sy in (-1, 1):
+            x0, x1 = (0.95, 0.99) if sx > 0 else (-0.99, -0.95)
+            box(m, "metal", x0, x1, sy * 0.55 - 0.14, sy * 0.55 + 0.14, -0.8, 0.12, tile=1.0)
+    # crane turret, boom rest, mast hinge block and mast rest
+    box(m, "metal", -0.95, -0.35, -0.65, -0.05, 0.2, 0.26, tile=1.0, bottom=False)
+    cylinder(m, "accent", 0.26, 0.26, 0.45, 16, -0.65, -0.35)
+    beam(m, "metal", (0.6, -0.35, 0.2), (0.6, -0.35, 0.44), 0.12)
+    box(m, "metal", 0.8, 0.98, 0.38, 0.62, 0.2, 0.37, tile=1.0, bottom=False)
+    beam(m, "metal", (-0.6, 0.5, 0.2), (-0.6, 0.5, 0.38), 0.1)
+    for x in (-0.3, 0.3):
+        lamp(m, (x, 0.12, 0.3), 0.1)
+    m.collider((0, 0, -0.4), (2.0, 1.6, 1.2))
+    return m
+
+
+def rig_boom():
+    m = Model("boom")  # hinge at the origin, folded along +X
+    for y in (-0.12, 0.12):
+        for z in (-0.12, 0.12):
+            beam(m, "accent", (0.0, y, z), (1.55, y, z), 0.06)
+    for k in range(5):
+        x0, x1 = 0.1 + 0.29 * k, 0.1 + 0.29 * (k + 1)
+        for y in (-0.12, 0.12):
+            beam(m, "accent", (x0, y, -0.12), (x1, y, 0.12) if k % 2 == 0 else (x1, y, -0.12), 0.04)
+    box(m, "metal", -0.12, 0.08, -0.17, 0.17, -0.17, 0.11, tile=1.0, bottom=True)
+    return m
+
+
+def rig_jib():
+    m = Model("jib")  # slides along the boom's +X
+    box(m, "hazard", 0.0, 1.4, -0.07, 0.07, -0.07, 0.07, tile=2.0, bottom=True)
+    box(m, "metal", 1.4, 1.5, -0.09, 0.09, -0.09, 0.09, tile=1.0, bottom=True)
+    return m
+
+
+def rig_hook():
+    m = Model("hook")  # hangs from the jib tip; counter-rotated so it stays vertical
+    pipe(m, "metal", (0, 0, -0.09), (0, 0, -0.18), 0.015, 6)
+    box(m, "hazard", -0.05, 0.05, -0.05, 0.05, -0.26, -0.18, tile=1.0, bottom=True)
+    return m
+
+
+def rig_mast():
+    m = Model("mast")  # hinge at the origin, folded along -X, stands up along +Z
+    pipe(m, "metal", (0.0, 0.0, 0.0), (-1.6, 0.0, 0.0), 0.06, 10)
+    box(m, "accent", -1.78, -1.58, -0.1, 0.1, -0.1, 0.1, tile=1.0, bottom=True)
+    lamp(m, (-1.86, 0.0, 0.0), 0.07)
+    for sy in (-1, 1):
+        beam(m, "metal", (-1.2, sy * 0.06, 0.0), (-1.2, sy * 0.36, 0.0), 0.03)
+    with m.xform(IDENT, (-1.3, 0.0, 0.065)):  # dish faces local +Z = +X once the mast stands
+        prof = [(0.0, 0.0), (0.12, 0.03), (0.22, 0.1)]
+        lathe(m, "panel", prof, 16)
+        lathe(m, "metal", prof, 16, inside=True)
+        beam(m, "metal", (0.0, 0.0, 0.03), (0.0, 0.0, 0.2), 0.025)
+    return m
+
+
+def rig_leg(sx):
+    m = Model("leg")  # hinge at the top; hangs down -Z against the end wall
+    box(m, "metal", -0.04, 0.04, -0.08, 0.08, -0.95, 0.05, tile=1.0, bottom=True)
+    decal(m, "hazard", sx * 0.04, -0.08 * sx, sx * 0.04, 0.08 * sx, -0.5, -0.3, out=0.025, urep=0.5)
+    return m
+
+
+def rig_leg_ext():
+    m = Model("legext")
+    box(m, "accent", -0.015, 0.015, -0.045, 0.045, -1.0, -0.2, tile=1.0)
+    box(m, "metal", -0.05, 0.05, -0.12, 0.12, -1.05, -1.0, tile=1.0, bottom=True)
+    return m
+
+
+def build_rig():
+    boom_a = lambda t: (BOOM_UP * ease(t, 2.0, 4.0), (0, 0, 0))
+    hook = Piece("HookPivot", (1.45, 0.0, 0.0), rig_hook(), anim=lambda t: (-BOOM_UP * ease(t, 2.0, 4.0), (0, 0, 0)))
+    jib = Piece("JibSlide", (0.2, 0.0, 0.0), rig_jib(), anim=lambda t: (0.0, (JIB_RUN * ease(t, 3.5, 5.0), 0, 0)), children=[hook])
+    boom = Piece("BoomPivot", (-0.65, -0.35, 0.6), rig_boom(), anim=boom_a, children=[jib])
+    mast = Piece("MastPivot", (0.9, 0.5, 0.45), rig_mast(), anim=lambda t: (math.pi / 2 * ease(t, 1.0, 3.5), (0, 0, 0)))
+    kids = [boom, mast]
+    i = 0
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            ext = Piece(f"Leg{i}Ext", (0, 0, 0), rig_leg_ext(), anim=lambda t: (0.0, (0, 0, -LEG_RUN * ease(t, 1.5, 3.0))))
+            kids.append(Piece(f"Leg{i}", (sx * 1.03, sy * 0.55, 0.1), rig_leg(sx),
+                              anim=(lambda s: lambda t: (-s * LEG_OUT * ease(t, 0.0, 2.0), (0, 0, 0)))(sx), children=[ext]))
+            i += 1
+    return Piece("BF_ConstructionRig", (0, 0, 0), rig_chassis(), children=kids)
+
+
+def pose(root, t):
+    """The whole rig merged into one Model at animation time t (for validation and envelope measurement)."""
+    out = Model(f"{root.name}@{t:g}s")
+    def walk(p, R, tr):
+        lr, lt = p.local(t)
+        R2, t2 = mat_mul(R, lr), add(tr, apply(R, lt))
+        base = out.ngroups
+        for mat, (verts, uvs, normals, tris) in p.model.parts.items():
+            v, u, n, ts = out._buf(mat)
+            i0 = len(v)
+            v.extend(add(apply(R2, x), t2) for x in verts)
+            u.extend(uvs)
+            n.extend(apply(R2, x) for x in normals)
+            ts.extend((a + i0, b + i0, c + i0) for a, b, c in tris)
+            out.meta.setdefault(mat, []).extend((g + base, e) for g, e in p.model.meta[mat])
+        for g, nm in p.model.gname.items():
+            out.gname[g + base] = f"{nm} in {p.name}"  # keeps the "beam@" prefix validate() keys on
+        out.ngroups += p.model.ngroups + 1
+        for c in p.children:
+            walk(c, R2, t2)
+    walk(root, IDENT, (0, 0, 0))
+    return out
+
+
+def bounds(model):
+    v = np.array([x for p in model.parts.values() for x in p[0]])
+    return v.min(0), v.max(0)
+
+
+def _unity_quat(R):
+    """Rotation matrix (Blender frame) -> Unity xyzw, matching mu.write_quaternion's conversion."""
+    w = math.sqrt(max(0.0, 1 + R[0][0] + R[1][1] + R[2][2])) / 2
+    x = math.copysign(math.sqrt(max(0.0, 1 + R[0][0] - R[1][1] - R[2][2])) / 2, R[2][1] - R[1][2])
+    y = math.copysign(math.sqrt(max(0.0, 1 - R[0][0] + R[1][1] - R[2][2])) / 2, R[0][2] - R[2][0])
+    z = math.copysign(math.sqrt(max(0.0, 1 - R[0][0] - R[1][1] + R[2][2])) / 2, R[1][0] - R[0][1])
+    return (-x, -z, -y, w)
+
+
+def _curves(p, path, n=41):
+    ts = [RIG_LEN * k / (n - 1) for k in range(n)]
+    vals = []
+    for t in ts:
+        R, pos = p.local(t)
+        q = _unity_quat(R)
+        vals.append((pos[0], pos[2], pos[1]) + q)  # Unity position swaps Y/Z
+    props = ["m_LocalPosition.x", "m_LocalPosition.y", "m_LocalPosition.z",
+             "m_LocalRotation.x", "m_LocalRotation.y", "m_LocalRotation.z", "m_LocalRotation.w"]
+    curves = []
+    for j, prop in enumerate(props):
+        cv = mu.MuCurve()
+        cv.path, cv.property, cv.type, cv.wrapMode, cv.keys = path, prop, 0, (8, 8), []
+        for k, t in enumerate(ts):
+            a, b = max(0, k - 1), min(n - 1, k + 1)
+            slope = (vals[b][j] - vals[a][j]) / (ts[b] - ts[a])
+            key = mu.MuKey()
+            key.time, key.value, key.tangent, key.tangentMode = t, vals[k][j], (slope, slope), 0
+            cv.keys.append(key)
+        curves.append(cv)
+    return curves
+
+
+def write_rig(root):
+    folded, deployed = pose(root, 0.0), pose(root, RIG_LEN)
+    def walk(p):
+        validate(p.model)
+        for c in p.children:
+            walk(c)
+    walk(root)
+    validate(folded)
+    validate(deployed)
+    lo, hi = bounds(folded)
+    for k in range(3):
+        if lo[k] < RIG_ENV[k][0] - 1e-6 or hi[k] > RIG_ENV[k][1] + 1e-6:
+            raise SystemExit(f"rig folded envelope {lo.round(3)}..{hi.round(3)} exceeds {RIG_ENV}")
+    allm = [p.model for p in iter_pieces(root)]
+    tex_names = sorted({t for mm in allm for mat in mm.parts for t in MATERIALS[mat][1:] if t})
+    tex_index = {t: i for i, t in enumerate(tex_names)}
+    mats, mat_index = [], {}
+    curves = []
+    def build(p, path, is_root):
+        o = make_obj(p.name, p.pos if not is_root else (0.0, 0.0, 0.0))
+        kids = mesh_objects(p.model, mats, mat_index, tex_index, root.name, prefix=p.name + "_")
+        if p.anim:
+            curves.extend(_curves(p, path))
+        for c in p.children:
+            kids.append(build(c, (path + "/" if path else "") + c.name, False))
+        o.children = kids
+        return o
+    obj = build(root, "", True)
+    clip = mu.MuClip()
+    clip.name, clip.lbCenter, clip.lbSize, clip.wrapMode, clip.curves = RIG_ANIM, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0, curves
+    an = mu.MuAnimation()
+    an.clips, an.clip, an.autoPlay = [clip], RIG_ANIM, 0
+    obj.animation = an
+    m = mu.Mu(root.name)
+    texs = []
+    for tn in tex_names:
+        tx = mu.MuTexture(); tx.name, tx.type = tn + ".png", 0
+        texs.append(tx)
+    m.obj, m.materials, m.textures = obj, mats, texs
+    path = os.path.join(OUT, root.name + ".mu")
+    m.write(path)
+    back = mu.Mu().read(path)
+    assert back.obj.animation.clips[0].name == RIG_ANIM and len(back.obj.animation.clips[0].curves) == len(curves)
+    dl, dh = bounds(deployed)
+    print(f"wrote {root.name}.mu: {len(curves)} curves; folded {(hi - lo).round(2)} m "
+          f"({lo.round(2)}..{hi.round(2)}), deployed {(dh - dl).round(2)} m ({dl.round(2)}..{dh.round(2)})")
+
+
+def iter_pieces(p):
+    yield p
+    for c in p.children:
+        yield from iter_pieces(c)
+
+
 
 def main():
     os.makedirs(OUT, exist_ok=True)
@@ -1471,6 +1733,7 @@ def main():
         write_model(b())
     write_model(build_corridor(10.0))
     write_model(build_corridor(20.0))
+    write_rig(build_rig())
 
 
 if __name__ == "__main__":
