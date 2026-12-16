@@ -17,7 +17,7 @@ namespace BaseFoundationDev
     /// rig: folded/mid/deployed shots and the deploy directions, "Design new base here" only once deployed, no Alt+B,
     /// the rig is not in the construction part list, the 200 m limit, a launched base;
     /// office: "Edit this base" on a proxy-rooted base (Exit) and on a building-rooted base: design parts at the real
-    /// parts' pose, the seat shortage and office removal blocks (real input, undone with Ctrl+Z), Exit restores the base,
+    /// parts' pose, the seat shortage block and the no-office popup (real input: Go back, undone with Ctrl+Z; later Build anyway), Exit restores the base,
     /// then a real edit (remove the habitat, add a lab): craft ids survive AssembleForLaunch, crew moved, resources kept,
     /// same pose, original removed; save/reload stays anchored;
     /// the folded rig fits a closed Mk3 cargo bay in both orientations.
@@ -298,6 +298,17 @@ namespace BaseFoundationDev
             Vector3 target = fp + EditorHost.Frame.forward * 40f;
             yield return RealPlace("BF.Platform.20m", target, "rig editor");
             Part plat = el.ship.parts.LastOrDefault(p => p.partInfo.name == "BF.Platform.20m");
+            // no office yet: real Launch shows the warning; real "Go back" keeps the editor
+            {
+                int vc = FlightGlobals.Vessels.Count, pc = el.ship.parts.Count;
+                yield return RealLaunchButton();
+                yield return Until(() => NoOfficePopup() != null, 5, "no-office popup (new base)");
+                Check(NoOfficePopup() != null && EditorHost.Hosting && FlightGlobals.Vessels.Count == vc, "new base without an office: real Launch shows 'No Construction Office', nothing spawned");
+                yield return Capture("popup_new_base");
+                yield return RealPopupClick("Go back");
+                Check(NoOfficePopup() == null && EditorHost.Hosting && EditorLogic.fetch == el && el.ship.parts.Count == pc && FlightGlobals.Vessels.Count == vc,
+                    "real 'Go back': popup closed, editor still open, design unchanged (" + el.ship.parts.Count + " parts)");
+            }
             if (plat != null)
             {
                 Vector3 top = plat.transform.TransformPoint(plat.FindAttachNode("top").position);
@@ -315,11 +326,13 @@ namespace BaseFoundationDev
             yield return RealLaunchButton();
             yield return new WaitForSecondsRealtime(1);
             Check(EditorHost.Hosting && !FlightGlobals.Vessels.Any(x => x.vesselName == "BF rig base"), "real Launch refused with a part 250 m from the rig");
+            Check(NoOfficePopup() == null, "with an office: no 'No Construction Office' popup");
             el.ship.shipName = "BF rig base";
             if (far != null) far.transform.position = fp + EditorHost.Frame.right * 150f;
             if (EditorHost.Hosting)
             {
                 yield return RealLaunchButton();
+                Check(NoOfficePopup() == null, "launch with an office: no popup");
                 yield return Until(() => !EditorHost.Hosting, 30, "editor closed after launch");
                 yield return new WaitForSecondsRealtime(3);
             }
@@ -341,6 +354,35 @@ namespace BaseFoundationDev
                     Check(BaseEdit.Current == null && rigBase != null && rigBase.parts.Count == 4 && rigBase.parts.Where(p => p != rigBase.rootPart).All(p => p.GetComponentsInChildren<Renderer>().Any(r => r.enabled)),
                         "rig base: Exit shows the base again, unchanged");
                 }
+            }
+
+            // ---- 6b. a new base without an office: real Launch, real "Build anyway" spawns it anchored
+            if (FlightGlobals.ActiveVessel != rover)
+            {
+                FlightGlobals.ForceSetActiveVessel(rover);
+                yield return Until(() => FlightGlobals.ActiveVessel == rover && !rover.packed, 30, "rover active again");
+                yield return new WaitForSecondsRealtime(2);
+            }
+            yield return Until(() => designEv.active, 5, "design event active (2nd)");
+            designEv.Invoke();
+            yield return Until(() => EditorHost.Ready, 60, "rig editor ready (2nd)");
+            yield return new WaitForSecondsRealtime(1.5f);
+            foreach (var d in Object.FindObjectsOfType<PopupDialog>()) if (d != null && d != NoOfficePopup()) d.Dismiss();
+            if (Check(EditorHost.Ready, "rig editor reopened for an office-less base"))
+            {
+                el = EditorLogic.fetch;
+                fp = EditorHost.Frame.position;
+                yield return RealPlace("BF.Platform.20m", fp - EditorHost.Frame.forward * 40f, "bare base");
+                el.ship.shipName = "BF bare base";
+                yield return RealLaunchButton();
+                yield return Until(() => NoOfficePopup() != null, 5, "no-office popup (bare base)");
+                Check(NoOfficePopup() != null && EditorHost.Hosting, "bare base: real Launch shows the popup");
+                yield return RealPopupClick("Build anyway");
+                yield return Until(() => !EditorHost.Hosting, 30, "editor closed after Build anyway");
+                yield return new WaitForSecondsRealtime(3);
+                Vessel bare = FlightGlobals.Vessels.FirstOrDefault(v => v.vesselName == "BF bare base");
+                Check(bare != null && Anchor.IsAnchored(bare) && bare.parts.Count == 2 && Find(bare, "BF.ConstructionOffice") == null,
+                    "real 'Build anyway': anchored base without an office spawned (" + bare?.parts.Count + " parts)");
             }
 
             // ---- 7. the office base (building root)
@@ -397,8 +439,12 @@ namespace BaseFoundationDev
                 Part edOff = el.ship.parts.FirstOrDefault(p => p.partInfo.name == "BF.ConstructionOffice");
                 yield return RealDelete(edOff, "office removal");
                 yield return RealLaunchButton();
-                Check(EditorHost.Hosting && BaseEdit.Current == st && FlightGlobals.Vessels.Count(x => x.vesselName == "BF office base") == 1 && ob.parts.Count == office.Count,
-                    "launch refused: the office was removed");
+                yield return Until(() => NoOfficePopup() != null, 5, "no-office popup (edit)");
+                Check(NoOfficePopup() != null && EditorHost.Hosting && BaseEdit.Current == st, "edit without the office: real Launch shows 'No Construction Office'");
+                yield return Capture("popup_edit");
+                yield return RealPopupClick("Go back");
+                Check(NoOfficePopup() == null && EditorHost.Hosting && BaseEdit.Current == st && FlightGlobals.Vessels.Count(x => x.vesselName == "BF office base") == 1 && ob.parts.Count == office.Count,
+                    "real 'Go back': editor stays open, base unchanged");
                 yield return CtrlZ();
                 el = EditorLogic.fetch;
                 Check(el.ship.parts.Count(p => p.partInfo.name != "strutOcto") == office.Count, "real Ctrl+Z put the office (and its corridor) back (" + el.ship.parts.Count + " parts)");
@@ -488,6 +534,34 @@ namespace BaseFoundationDev
                 Check(rv.parts.Count(p => posByFlight.ContainsKey(p.flightID)) == posByFlight.Count && w2 < 0.05, "reloaded: every part at its place (worst " + R(w2, 4) + " m)");
                 Check(rv.GetCrewCount() == 10 && Math.Abs(Find(rv, "BF.Silo").Resources["LiquidFuel"].amount - 1234.5) < 0.01, "reloaded: crew 10, silo LF kept");
                 Check(Find(rv, "BF.ConstructionOffice").Modules.Cast<PartModule>().First(m => m.moduleName == "ModuleBaseConstructionOffice").Events["EditThisBase"].active, "reloaded: 'Edit this base' available again");
+
+                // ---- 8b. remove the office (and its corridor), add a habitat, real Launch + real "Build anyway"
+                var offNames = offCrew.Concat(corCrew).Select(c => c.name).ToList();
+                yield return EditAndCheckPose(rv, "reloaded base");
+                if (EditorHost.Hosting)
+                {
+                    el = EditorLogic.fetch;
+                    yield return RealDelete(el.ship.parts.First(p => p.partInfo.name == "BF.ConstructionOffice"), "office removal (build anyway)");
+                    Part deck = el.ship.parts.First(p => p.partInfo.name == "BF.Platform.80m");
+                    yield return RealPlace("BF.Habitat", deck.transform.TransformPoint(deck.FindAttachNode("cell03").position), "habitat for the office crew");
+                    Vessel old = rv;
+                    yield return RealLaunchButton();
+                    yield return Until(() => NoOfficePopup() != null, 5, "no-office popup (build anyway)");
+                    Check(NoOfficePopup() != null && EditorHost.Hosting, "edit without the office: popup shown again");
+                    yield return RealPopupClick("Build anyway");
+                    yield return Until(() => !EditorHost.Hosting && BaseEdit.Current == null, 30, "edit launched after Build anyway");
+                    yield return new WaitForSecondsRealtime(3);
+                    Vessel bv = FlightGlobals.Vessels.FirstOrDefault(v => v != old && v.vesselName == "BF office base");
+                    Check(bv != null && Anchor.IsAnchored(bv) && (old == null || !FlightGlobals.Vessels.Contains(old)), "real 'Build anyway': edited base launched anchored, original removed");
+                    if (bv != null)
+                    {
+                        yield return Until(() => !bv.packed, 30, "office-less base unpacked");
+                        Part bh = Find(bv, "BF.Habitat");
+                        Trace("crew after build anyway: habitat " + CrewOf(bh) + " lab " + CrewOf(Find(bv, "BF.ResearchLab")));
+                        Check(Find(bv, "BF.ConstructionOffice") == null && Find(bv, "BF.Corridor.20m") == null && bh != null && Find(bv, "BF.ResearchLab") != null, "office and corridor gone, habitat and lab there");
+                        Check(bv.GetCrewCount() == 10 && bv.parts.Sum(p => p.protoModuleCrew.Count(c => offNames.Contains(c.name))) == 8, "crew moved: all 10 aboard, the 8 office/corridor kerbals in free seats (" + bv.GetCrewCount() + ")");
+                    }
+                }
             }
 
             // ---- 9. the folded rig in a closed Mk3 cargo bay, both orientations (orbit, lit side)

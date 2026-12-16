@@ -370,6 +370,25 @@ namespace BaseFoundation.Editor
                 return;
             }
 
+            bool hasOffice = el.ship.Parts.Exists(p => p != null && p.FindModuleImplementing<BaseFoundation.Parts.ModuleBaseConstructionOffice>() != null);
+            if (!hasOffice)
+            {
+                PopupDialog.SpawnPopupDialog(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                    new MultiOptionDialog("BaseFoundation_NoOfficeWarning",
+                        "This base has no Construction Office. Without one you won't be able to edit it after it is built.\n\nBuild it anyway?",
+                        "No Construction Office", HighLogic.UISkin,
+                        new DialogGUIButton("Build anyway", FinalizeLaunch),
+                        new DialogGUIButton("Go back", () => { })),
+                    false, HighLogic.UISkin);
+                return;
+            }
+            FinalizeLaunch();
+        }
+
+        private static void FinalizeLaunch()
+        {
+            var el = EditorLogic.fetch;
+            if (el == null || el.ship == null || el.ship.Parts.Count == 0) return;
             Part root = el.ship.Parts[0];
             Vector3 worldPos = root.transform.position;
             Quaternion worldRot = root.transform.rotation;

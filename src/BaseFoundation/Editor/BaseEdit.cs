@@ -312,14 +312,23 @@ namespace BaseFoundation.Editor
         private static KeyValuePair<ProtoCrewMember, KeyValuePair<uint, int>> Pair(ProtoCrewMember c, uint id, int seat) =>
             new KeyValuePair<ProtoCrewMember, KeyValuePair<uint, int>>(c, new KeyValuePair<uint, int>(id, seat));
 
-        /// <summary>Launch from the editor: checks (office kept, a seat for every kerbal), then the close and the replacement.</summary>
-        public void Launch(EditorLogic el)
+        /// <summary>Launch from the editor: warns if the design has no office (Build anyway / Go back), checks a seat for every kerbal, then closes and replaces.</summary>
+        public void Launch(EditorLogic el) => Launch(el, false);
+
+        private void Launch(EditorLogic el, bool noOfficeConfirmed)
         {
             var parts = el.ship.Parts.Where(p => p != null && p != DesignSession.PlanetRoot).ToList();
-            if (!parts.Any(p => IsKept(p, out uint id) && id == OfficeId))
+            if (!noOfficeConfirmed && !parts.Any(p => p.FindModuleImplementing<BaseFoundation.Parts.ModuleBaseConstructionOffice>() != null))
             {
-                Say("The construction office can't be removed from the base it edits. Put it back (Undo) or Exit to cancel.");
-                Log("launch refused: the office is missing");
+                Log("launch: no construction office in the design, asking");
+                var st0 = this;
+                PopupDialog.SpawnPopupDialog(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                    new MultiOptionDialog("BaseFoundation_NoOfficeWarning",
+                        "This base will have no Construction Office. Without one you won't be able to edit it again after it is built.\n\nBuild it anyway?",
+                        "No Construction Office", HighLogic.UISkin,
+                        new DialogGUIButton("Build anyway", () => { var e = EditorLogic.fetch; if (e != null && e.ship != null) st0.Launch(e, true); }),
+                        new DialogGUIButton("Go back", () => { })),
+                    false, HighLogic.UISkin);
                 return;
             }
             // Design parts' craft ids are unique in the editor; new parts get the editor's ids.

@@ -57,6 +57,29 @@ namespace BaseFoundationDev
             yield return null; yield return null;
         }
 
+        /// <summary>The "No Construction Office" popup, if shown.</summary>
+        internal static PopupDialog NoOfficePopup() => Object.FindObjectsOfType<PopupDialog>().FirstOrDefault(d => d != null && d.dialogToDisplay != null && d.dialogToDisplay.name == "BaseFoundation_NoOfficeWarning");
+
+        /// <summary>Screen point of a popup button by label (Unity coords), or null.</summary>
+        internal static Vector2? PopupButtonAt(PopupDialog d, string label)
+        {
+            var b = d?.dialogToDisplay?.Options?.OfType<DialogGUIButton>().FirstOrDefault(o => o.OptionText == label);
+            var rt = b?.uiItem != null ? b.uiItem.transform as RectTransform : null;
+            if (rt == null) return null;
+            var cam = KSP.UI.UIMasterController.Instance != null ? KSP.UI.UIMasterController.Instance.uiCamera : null;
+            return RectTransformUtility.WorldToScreenPoint(cam, rt.TransformPoint(rt.rect.center));
+        }
+
+        /// <summary>Real OS click on a button of the "No Construction Office" popup.</summary>
+        internal static IEnumerator RealPopupClick(string label)
+        {
+            Vector2? at = PopupButtonAt(NoOfficePopup(), label);
+            Trace("popup button '" + label + "' at " + (at?.ToString() ?? "none"));
+            if (at == null) yield break;
+            yield return OsClick(at.Value.x, at.Value.y);
+            yield return new WaitForSecondsRealtime(1.0f);
+        }
+
         internal static IEnumerator OsDrag(float x0, float y0, float x1, float y1, bool right = false, int steps = 16)
         {
             MoveMouseUnity(x0, y0);
@@ -287,6 +310,9 @@ namespace BaseFoundationDev
             el.ship.shipName = "Test Anchored Base";
             int beforeCount = FlightGlobals.Vessels.Count;
             DesignSession.LaunchAnchored();
+            yield return Until(() => NoOfficePopup() != null, 10, "no-office popup");
+            Check(NoOfficePopup() != null && EditorHost.Hosting, "Launch without an office shows the 'No Construction Office' popup");
+            yield return RealPopupClick("Build anyway");
             yield return Until(() => !EditorHost.Hosting, 30, "editor closed after launch");
             yield return new WaitForSecondsRealtime(2);
 
