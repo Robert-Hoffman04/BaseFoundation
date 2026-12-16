@@ -1,0 +1,41 @@
+# kspharness config: see ../kspharness/README.md
+name = "BaseFoundation"
+
+[build]
+cmd = [
+  "dotnet build src/BaseFoundation/BaseFoundation.csproj -c Release",
+  "dotnet build devdriver/BaseFoundationDev.csproj -c Release",
+]
+
+[deploy]
+clean = ["deploy/GameData/BaseFoundation", "deploy/GameData/BaseFoundationDev"]
+mkdir = ["deploy/GameData/BaseFoundationDev/Plugins"]
+copy = [
+  { from = "GameData/BaseFoundation", to = "deploy/GameData" },
+  { from = "devdriver/bin/Release/BaseFoundationDev.dll", to = "deploy/GameData/BaseFoundationDev/Plugins" },
+]
+delete = ["deploy/GameData/**/.gitkeep"]
+
+[instances.basefoundation-dev]
+dir = "instances/basefoundation-dev"                    # mod-local instance (gitignored)
+template = "tools/instances/basefoundation-dev.toml"    # copied to instance.toml before every launch
+settings = "tools/instances/settings.cfg"               # copied once
+prepare = "tools/prepare-instance.sh"                   # FULLMODS=1 / FAR=1 extra mappings
+
+[launch]
+default_instance = "basefoundation-dev"
+test_file = "basefoundation-test.txt"   # the dev driver reads its test words from here
+default_test = "anchor"
+trace = "basefoundation-trace.txt"      # unbuffered; KSP.log is buffered
+result = "^RESULT"
+pass = "^RESULT PASS"
+summary = "^(ok|FAIL|NOTE|RESULT)"
+clear = ["basefoundation-*.png"]
+artifacts = ["basefoundation-*.png"]
+driver_quits = true
+load_fail = "Assembly 'BaseFoundation.*missing"
+loaded = "\\[BaseFoundation\\] loaded"
+load_error = "Assembly 'BaseFoundation[^']*'.*(missing|failed)|(Load|MissingMethod|MissingField)Exception|ReflectionTypeLoad"
+exception_tag = "BaseFoundation"
+timeout = 600
+quiet = 120
