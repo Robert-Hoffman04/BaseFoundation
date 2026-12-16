@@ -33,21 +33,21 @@ namespace BaseFoundationDev
         [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hWnd, ref POINT pt);
         [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
-        [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+        [DllImport("user32.dll")] internal static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
         [StructLayout(LayoutKind.Sequential)] struct POINT { public int x, y; }
 
         const uint MOUSE_LEFTDOWN = 0x0002, MOUSE_LEFTUP = 0x0004, MOUSE_RIGHTDOWN = 0x0008, MOUSE_RIGHTUP = 0x0010;
         const uint KEYUP = 0x0002;
         const byte VK_UP = 0x26, VK_RIGHT = 0x27, VK_1 = 0x31, VK_2 = 0x32, VK_3 = 0x33, VK_Q = 0x51;
 
-        static void MoveMouseUnity(float ux, float uy)
+        internal static void MoveMouseUnity(float ux, float uy)
         {
             var p = new POINT { x = Mathf.RoundToInt(ux), y = Mathf.RoundToInt(Screen.height - uy) };
             ClientToScreen(GetActiveWindow(), ref p);
             SetCursorPos(p.x, p.y);
         }
 
-        static IEnumerator OsClick(float ux, float uy, bool right = false)
+        internal static IEnumerator OsClick(float ux, float uy, bool right = false)
         {
             MoveMouseUnity(ux, uy);
             yield return null; yield return null;
@@ -57,7 +57,7 @@ namespace BaseFoundationDev
             yield return null; yield return null;
         }
 
-        static IEnumerator OsDrag(float x0, float y0, float x1, float y1, bool right = false, int steps = 16)
+        internal static IEnumerator OsDrag(float x0, float y0, float x1, float y1, bool right = false, int steps = 16)
         {
             MoveMouseUnity(x0, y0);
             yield return null; yield return null;
@@ -74,7 +74,7 @@ namespace BaseFoundationDev
             yield return null; yield return null;
         }
 
-        static IEnumerator OsKeyTap(byte vk)
+        internal static IEnumerator OsKeyTap(byte vk)
         {
             keybd_event(vk, 0, 0, UIntPtr.Zero);
             yield return null; yield return null;
@@ -82,7 +82,7 @@ namespace BaseFoundationDev
             yield return null; yield return null;
         }
 
-        static IEnumerator OsKeyHold(byte vk, float seconds)
+        internal static IEnumerator OsKeyHold(byte vk, float seconds)
         {
             keybd_event(vk, 0, 0, UIntPtr.Zero);
             float t0 = Time.realtimeSinceStartup;

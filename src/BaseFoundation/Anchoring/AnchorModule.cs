@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Collections.Generic;
 using System.Globalization;
 using UnityEngine;
@@ -91,6 +92,7 @@ namespace BaseFoundation.Anchoring
         void Enforce()
         {
             if (!IsAnchored || vessel == null || !vessel.loaded || vessel.rootPart == null) return;
+            if (!proxyHidden) HideProxyRoot();
             PinVesselState();
             if (vessel.packed) return;
             // With a kinematic root, OrbitDriver.TrackRigidbody (TRACK_Phys) never refreshes its velocity and re-swizzles the
@@ -106,6 +108,21 @@ namespace BaseFoundation.Anchoring
                 foreach (var part in vessel.parts)
                     if (part.rb != null && !part.rb.isKinematic) { pin = true; break; }
             if (pin) Pin();
+        }
+
+        bool proxyHidden;
+
+        /// <summary>A base laid out in the construction editor is rooted on an invisible octo-strut proxy (the PlanetRoot). The
+        /// spawn hides it, but after a scene load it would come back visible and solid inside the ground, and the ground
+        /// collision blows it up: hide its own meshes and colliders on every load.</summary>
+        void HideProxyRoot()
+        {
+            proxyHidden = true;
+            var root = vessel.rootPart;
+            if (root.partInfo == null || root.partInfo.name != "strutOcto" || root.children.Count == 0) return;
+            if (!vessel.parts.Any(p => p != root && p.partInfo != null && p.partInfo.name.StartsWith("BF."))) return;
+            foreach (var r in root.GetComponentsInChildren<Renderer>(true)) if (r.GetComponentInParent<Part>() == root) r.enabled = false;
+            foreach (var c in root.GetComponentsInChildren<Collider>(true)) if (c.GetComponentInParent<Part>() == root) c.enabled = false;
         }
 
         void Pin()

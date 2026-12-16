@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Text;
 using HarmonyLib;
@@ -392,6 +393,13 @@ namespace BaseFoundation.Editor
                 saved.hadGamePauseLock = InputLockManager.lockStack.TryGetValue("gamePause", out saved.gamePauseMask);
                 InputLockManager.RemoveControlLock("gamePause");
                 InputLockManager.SetControlLock(FlightLock, LockId);
+                // An uncontrollable active vessel (a base without a command part) holds 'vessel_noControl_*', which also blocks
+                // the editor's part picking and buttons: set aside while hosted (put back on close). A stale 'Saving' soft lock
+                // (stock SavingBtnSoftLock, left when a Launch click closes the editor under the pointer) is dropped for good.
+                saved.locks.Remove("Saving");
+                InputLockManager.RemoveControlLock("Saving");
+                foreach (var key in saved.locks.Keys.Where(k => k.StartsWith("vessel_noControl")).ToList())
+                    InputLockManager.RemoveControlLock(key);
                 // The editor runs on normal time, as in the VAB (animations, coroutines, FixedUpdate, tweens); the flight world
                 // is held still by WorldFreeze instead of timeScale 0.
                 WorldFreeze.Freeze();

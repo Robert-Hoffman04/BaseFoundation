@@ -24,7 +24,7 @@ namespace BaseFoundationDev
             "BF.Habitat", "BF.Greenhouse", "BF.Workshop", "BF.Silo", "BF.Refinery", "BF.DrillRig", "BF.PowerStation",
             "BF.ResearchLab", "BF.CommsTower", "BF.AssemblyBuilding", "BF.CommandCenter", "BF.Corridor.10m", "BF.Corridor.20m" };
 
-        class Placed { public string part; public int parent; public string parentNode; public string myNode; public ProtoCrewMember[] crew; }
+        internal class Placed { public string part; public int parent; public string parentNode; public string myNode; public ProtoCrewMember[] crew; }
 
         int deaths;
 
@@ -289,7 +289,7 @@ namespace BaseFoundationDev
             for (int i = 0; i < vessels.Length; i++) if (vessels[i] != null) Check(vessels[i].parts.Count == expectParts[i], vessels[i].vesselName + " still has all parts");
 
             // ---- 8. close-ups of every building + the overview
-            SetNoon(kerbin);
+            SetNoon(kerbin, Lat, Lon);
             yield return new WaitForSecondsRealtime(2);
             var shots = new List<Part> { hab, gh, ws, silo, refi, drill, pwr, lab, comms, cor, Find(col, "BF.Corridor.10m"),
                 Find(vessels[2], "BF.AssemblyBuilding"), cmd };
@@ -327,7 +327,7 @@ namespace BaseFoundationDev
             done = true;
         }
 
-        static void SetNoon(CelestialBody body)
+        internal static void SetNoon(CelestialBody body, double Lat, double Lon)
         {
             // Advance to local late morning at the base so the shots are lit.
             Vector3d up = body.GetSurfaceNVector(Lat, Lon);
@@ -344,7 +344,7 @@ namespace BaseFoundationDev
             Trace("sun angle from zenith " + R(ang, 1));
         }
 
-        static Bounds PartBounds(Part p)
+        internal static Bounds PartBounds(Part p)
         {
             var rs = p.GetComponentsInChildren<Renderer>();
             Bounds b = rs[0].bounds;
@@ -355,7 +355,7 @@ namespace BaseFoundationDev
         static double Total(Vessel v, string res) => v.parts.Sum(p => p.Resources[res]?.amount ?? 0);
 
         /// <summary>Crew transfer the way the stock transfer dialog does it (CrewTransfer.MoveCrewTo).</summary>
-        IEnumerator Transfer(ProtoCrewMember c, Part from, Part to)
+        internal static IEnumerator Transfer(ProtoCrewMember c, Part from, Part to)
         {
             from.RemoveCrewmember(c);
             to.AddCrewmember(c);
@@ -367,7 +367,7 @@ namespace BaseFoundationDev
         }
 
         /// <summary>An anchored landed vessel built from Placed parts, with node links and positions from the prefabs' nodes.</summary>
-        ConfigNode Base(string name, List<Placed> list, CelestialBody body, double lat, double lon, double above)
+        internal static ConfigNode Base(string name, List<Placed> list, CelestialBody body, double lat, double lon, double above)
         {
             var nodes = new List<ConfigNode>();
             var pos = new List<Vector3>();
