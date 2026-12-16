@@ -119,14 +119,62 @@ namespace BaseFoundationDev
             double a0 = kerbin.GetAltitude(baseV.rootPart.transform.position);
             Anchor.Release(baseV);
             Check(!Anchor.IsAnchored(baseV), "released");
-            yield return new WaitForSeconds(1.5f);
+            for (int f = 0; f < 75; f++)
+            {
+                yield return new WaitForFixedUpdate();
+                if (f < 6 || f % 15 == 0) TraceState("release f" + f, a0);
+            }
+            ReleaseDiag();
             CheckKinematic("after release", false);
             double a1 = kerbin.GetAltitude(baseV.rootPart.transform.position);
             Check(a0 - a1 > 5, "falls after release (dropped " + R(a0 - a1, 2) + " m in 1.5 s)");
+            if (a0 - a1 <= 5)
+            {
+                // Diagnosis only: does the body simulate at all?
+                baseV.rootPart.rb.AddForce(-baseV.upAxis * 2f, ForceMode.VelocityChange);
+                yield return new WaitForFixedUpdate();
+                TraceState("probe after 2 m/s down kick", a0);
+                yield return new WaitForFixedUpdate();
+                TraceState("probe +1", a0);
+                yield return new WaitForSeconds(0.5f);
+                TraceState("probe +0.5 s", a0);
+            }
             done = true;
         }
 
         // ---- measurements ----
+
+        void ReleaseDiag()
+        {
+            Trace("DIAG autoSim " + Physics.autoSimulation + " gravity " + Physics.gravity + " krakensbane " + R(Krakensbane.GetFrameVelocity().magnitude, 3)
+                + " pause " + FlightDriver.Pause + " planetPause " + (Planetarium.fetch != null && Planetarium.fetch.pause));
+            foreach (var p in baseV.parts)
+            {
+                var rb = p.rb;
+                var fi = p.GetComponent<FlightIntegrator>() ?? baseV.GetComponent<FlightIntegrator>();
+                Trace("DIAG part " + p.partInfo.name + " packed " + p.packed + " state " + p.State + " phys " + p.physicalSignificance
+                    + " mass " + (rb ? R(rb.mass, 3) : "-") + " kin " + (rb ? rb.isKinematic.ToString() : "-") + " rbPos-tr " + (rb ? R((rb.position - p.transform.position).magnitude, 3) : "-")
+                    + " detect " + (rb ? rb.detectCollisions.ToString() : "-") + " ce " + (p.GetComponent<CollisionEnhancer>()?.enabled)
+                    + " fiRun " + (fi != null ? fi.isRunning.ToString() : "none") + " enabled " + p.enabled + " active " + p.gameObject.activeInHierarchy
+                    + " joints [" + string.Join(", ", p.GetComponents<Joint>().Select(j => (j.connectedBody ? j.connectedBody.name + (j.connectedBody.isKinematic ? "(kin)" : "") : "world")).ToArray()) + "]");
+            }
+        }
+
+        void TraceState(string what, double a0)
+        {
+            var rb = baseV.rootPart.rb;
+            var pc = baseV.precalc;
+            Trace(what + ": dAlt " + R(baseV.mainBody.GetAltitude(baseV.rootPart.transform.position) - a0, 3)
+                + " v " + (rb ? R(rb.velocity.magnitude, 3) : "-") + " kin " + (rb ? rb.isKinematic.ToString() : "-")
+                + " sleep " + (rb ? rb.IsSleeping().ToString() : "-") + " cons " + (rb ? rb.constraints.ToString() : "-")
+                + " mode " + baseV.orbitDriver.updateMode + " last " + baseV.orbitDriver.lastMode
+                + " gMul " + R(baseV.gravityMultiplier, 3) + " ease " + pc.isEasingGravity
+                + " iAcc " + R(pc.integrationAccel.magnitude, 3) + " preOff " + R(pc.preIntegrationVelocityOffset.magnitude, 3)
+                + " landed " + baseV.Landed + " sit " + baseV.situation + " pgc " + baseV.permanentGroundContact
+                + " packed " + baseV.packed + " ts " + R(Time.timeScale, 2) + " fdt " + R(Time.fixedDeltaTime, 3)
+                + " anchored " + Anchor.IsAnchored(baseV) + " pins " + M.PinCount + " active " + (FlightGlobals.ActiveVessel == baseV)
+                + " fi " + (baseV.rootPart.GetComponent<FlightIntegrator>() != null || baseV.GetComponent<FlightIntegrator>() != null));
+        }
 
         Vector3d AnchorWorld() => baseV.mainBody.GetWorldSurfacePosition(M.Latitude, M.Longitude, M.Altitude);
 

@@ -26,6 +26,7 @@ namespace BaseFoundationDev
     {
         const double Lat = 0.02, Lon = -74.80;
         bool done;
+        public bool Compat;
         protected override bool Complete => done;
         int deaths;
 
@@ -565,9 +566,49 @@ namespace BaseFoundationDev
             }
 
             // ---- 9. the folded rig in a closed Mk3 cargo bay, both orientations (orbit, lit side)
-            yield return CargoBay();
+            if (Compat) yield return StockVab();
+            else yield return CargoBay();
             Check(deaths == 0, "no part destroyed (" + deaths + ")");
             done = true;
+        }
+
+        /// <summary>"compat": with KSPShipyard installed, after the base editors the stock VAB (KSPShipyard's immersive editor)
+        /// opens, loads a stock craft and launches it, with no exception from either mod.</summary>
+        IEnumerator StockVab()
+        {
+            var shipyard = AssemblyLoader.loadedAssemblies.FirstOrDefault(a => a.assembly.GetName().Name == "KSPShipyard")?.assembly;
+            Check(shipyard != null, "KSPShipyard loaded");
+            var imm = shipyard?.GetType("KSPShipyard.ImmersiveEditor");
+            Func<string, bool> flag = n => imm != null && (imm.GetProperty(n, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(null) as bool? ?? false);
+            int ex = 0;
+            Application.LogCallback count = (c, st, t) => { if (t == LogType.Exception) ex++; };
+            Application.logMessageReceived += count;
+            try
+            {
+                foreach (var d in Object.FindObjectsOfType<PopupDialog>()) if (d != null) d.Dismiss();
+                HighLogic.LoadScene(GameScenes.SPACECENTER);
+                yield return Until(() => HighLogic.LoadedScene == GameScenes.SPACECENTER, 120, "space center");
+                yield return new WaitForSecondsRealtime(4);
+                EditorDriver.StartEditor(EditorFacility.VAB);
+                yield return Until(() => HighLogic.LoadedScene == GameScenes.EDITOR && EditorLogic.fetch != null, 120, "VAB");
+                float t0 = Time.realtimeSinceStartup;
+                while (Time.realtimeSinceStartup - t0 < 45 && (!flag("Active") || flag("HoldingLoadingScreen"))) yield return new WaitForSecondsRealtime(0.5f);
+                Check(flag("Active"), "VAB: KSPShipyard immersive editor active");
+                Check(!EditorHost.Hosting && BaseEdit.Current == null, "VAB: BaseFoundation's base editor not involved");
+                yield return new WaitForSecondsRealtime(3);
+                EditorLogic.LoadShipFromFile(System.IO.Path.Combine(KSPUtil.ApplicationRootPath, "Ships/VAB/Kerbal X.craft"));
+                yield return new WaitForSecondsRealtime(3);
+                Check(EditorLogic.fetch.ship.parts.Count > 10, "VAB: Kerbal X loaded (" + EditorLogic.fetch.ship.parts.Count + " parts)");
+                yield return Capture("vab");
+                EditorLogic.fetch.launchVessel();
+                yield return Until(() => HighLogic.LoadedSceneIsFlight && FlightGlobals.ready && FlightGlobals.ActiveVessel != null && !FlightGlobals.ActiveVessel.packed, 120, "launch from the VAB");
+                yield return new WaitForSecondsRealtime(3);
+                var v = FlightGlobals.ActiveVessel;
+                Check(v.vesselName.StartsWith("Kerbal X") && v.situation == Vessel.Situations.PRELAUNCH, "launched Kerbal X onto the pad (" + v.vesselName + ", " + v.situation + ")");
+                yield return Shot("vab_launched", v, 0.2f, 0.9f, 40f);
+            }
+            finally { Application.logMessageReceived -= count; }
+            Check(ex == 0, "VAB and launch: no exception (" + ex + ")");
         }
 
         static void OfficeDiag(Vessel v, string what)

@@ -17,15 +17,8 @@ namespace BaseFoundationDev
             string file = KSPUtil.ApplicationRootPath + "basefoundation-test.txt";
             string[] words = File.Exists(file) ? File.ReadAllText(file).Split(new[] { ' ', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries) : new string[0];
             if (words.Length == 0) return;
-            var go = new GameObject("BaseFoundation test");
-            DontDestroyOnLoad(go);
-            if (words[0] == "anchor") go.AddComponent<AnchorTest>();
-            else if (words[0] == "editor") go.AddComponent<EditorTest>();
-            else if (words[0] == "perf") go.AddComponent<PerfTest>();
-            else if (words[0] == "foundation") go.AddComponent<FoundationTest>();
-            else if (words[0] == "buildings") go.AddComponent<BuildingTest>();
-            else if (words[0] == "construction") go.AddComponent<ConstructionTest>();
-            else Debug.Log("[BaseFoundationDev] unknown test " + words[0]);
+            DevTest.Queue = new Queue<string>(words);
+            DevTest.StartNext();
         }
     }
 
@@ -41,6 +34,25 @@ namespace BaseFoundationDev
         protected bool Check(bool ok, string what) { Checks++; if (!ok) Bad++; Trace((ok ? "ok   " : "FAIL ") + what); return ok; }
         protected static string S(object o) => Convert.ToString(o, CultureInfo.InvariantCulture);
         protected static string R(double d, int digits = 4) => S(Math.Round(d, digits));
+
+        /// <summary>Test words still to run, in order ("anchor compat" runs both in one launch; one RESULT line at the end).</summary>
+        internal static Queue<string> Queue = new Queue<string>();
+        private static int totalBad, totalChecks;
+
+        internal static void StartNext()
+        {
+            string w = Queue.Dequeue();
+            var go = new GameObject("BaseFoundation test " + w);
+            DontDestroyOnLoad(go);
+            if (w == "anchor") go.AddComponent<AnchorTest>();
+            else if (w == "editor") go.AddComponent<EditorTest>();
+            else if (w == "perf") go.AddComponent<PerfTest>();
+            else if (w == "foundation") go.AddComponent<FoundationTest>();
+            else if (w == "buildings") go.AddComponent<BuildingTest>();
+            else if (w == "construction") go.AddComponent<ConstructionTest>();
+            else if (w == "compat") go.AddComponent<ConstructionTest>().Compat = true;
+            else Debug.Log("[BaseFoundationDev] unknown test " + w);
+        }
 
         protected abstract IEnumerator Run();
         protected abstract bool Complete { get; }
@@ -69,7 +81,15 @@ namespace BaseFoundationDev
         private IEnumerator Guard()
         {
             yield return Guarded(Run(), "test");
-            Trace("RESULT " + (Bad == 0 && Complete ? "PASS" : "FAIL") + " (" + Checks + " checks, " + Bad + " bad)");
+            totalBad += Bad + (Complete ? 0 : 1); totalChecks += Checks;
+            if (Queue.Count > 0)
+            {
+                Trace("PART " + GetType().Name + " " + (Bad == 0 && Complete ? "PASS" : "FAIL") + " (" + Checks + " checks, " + Bad + " bad)");
+                StartNext();
+                Destroy(gameObject);
+                yield break;
+            }
+            Trace("RESULT " + (totalBad == 0 ? "PASS" : "FAIL") + " (" + totalChecks + " checks, " + totalBad + " bad)");
             yield return new WaitForSecondsRealtime(2);
             Application.Quit();
         }
