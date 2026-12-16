@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- Released bases fall again: Release() also drops KSP's own landed-vessel world joint (ResetRBAnchor), which held a
+  released base in the air.
+- With KSPShipyard installed, none of its editor addons run in the base editor (its immersive editor hid the base's
+  design parts). The base editor's input lock is now named BaseFoundation_hostedEditor.
+- Tests: the compat run answers stock's "no control sources" pre-flight popup with a real click when launching Kerbal X.
 - Buildings that snap onto the foundation decks: Habitat Block (16 crew), Greenhouse Dome, Workshop Hangar
   (30-slot parts store for EVA construction), Storage Silo, Ore Refinery (Ore to LF+Ox, LF, Ox or Monoprop, with core heat
   and radiators), Deep Drill Rig (drill string reaches below the deck), Power Station (40 EC/s, 40,000 EC battery),

@@ -22,7 +22,7 @@ namespace BaseFoundation.Editor
     /// </summary>
     public static class EditorHost
     {
-        public const string LockId = "KSPShipyard_hostedEditor";
+        public const string LockId = "BaseFoundation_hostedEditor";
         public const string EditorSceneName = "editor";
 
         /// <summary>Flight controls locked while the editor is open; the editor's own controls (EDITOR_*, camera, UI) stay free,

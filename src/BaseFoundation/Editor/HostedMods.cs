@@ -107,7 +107,9 @@ namespace BaseFoundation.Editor
                 if (!typeof(MonoBehaviour).IsAssignableFrom(t)) continue;
                 var a = Addon(t);
                 if (a == null || !(a.startup == KSPAddon.Startup.EditorAny || MultiScene(a))) continue;
-                if (sk.Contains(t.FullName)) { SkippedAddons.Add(t.FullName); continue; }
+                // KSPShipyard's editor addons serve its own VAB/SPH (immersive world, construction sites): in the base editor its
+                // ImmersiveEditorWorld hid the flight scene's renderers, the design parts included. None of them run here.
+                if (sk.Contains(t.FullName) || t.Assembly.GetName().Name == "KSPShipyard") { SkippedAddons.Add(t.FullName); continue; }
                 editorAddons.Add(t);
             }
             Log($"editor addons: [{string.Join(", ", editorAddons.Select(t => t.FullName).ToArray())}]; skipped: [{string.Join(", ", SkippedAddons.ToArray())}]");

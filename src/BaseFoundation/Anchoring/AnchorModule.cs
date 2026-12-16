@@ -82,6 +82,10 @@ namespace BaseFoundation.Anchoring
             {
                 vessel.permanentGroundContact = false;
                 vessel.Landed = false;
+                // KSP's own landed-vessel anchor (VESSEL_ANCHOR settings): a vessel that is Landed and still for a while gets a
+                // FixedJoint to the world on its root. An anchored vessel is both, so it gets one; released, the joint held
+                // it in the air (gravity alone never reaches its break force). Drop it with the anchor.
+                vessel.ResetRBAnchor();
                 if (!vessel.packed && vessel.orbitDriver != null && vessel.orbitDriver.updateMode == OrbitDriver.UpdateMode.IDLE)
                     vessel.orbitDriver.updateMode = OrbitDriver.UpdateMode.TRACK_Phys;
             }

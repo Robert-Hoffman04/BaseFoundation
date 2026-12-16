@@ -601,6 +601,18 @@ namespace BaseFoundationDev
                 Check(EditorLogic.fetch.ship.parts.Count > 10, "VAB: Kerbal X loaded (" + EditorLogic.fetch.ship.parts.Count + " parts)");
                 yield return Capture("vab");
                 EditorLogic.fetch.launchVessel();
+                // The base tests put every kerbal aboard a base, so Kerbal X launches uncrewed and stock's pre-flight check
+                // (NoControlSources) asks first: answer it with a real click on its launch button.
+                yield return new WaitForSecondsRealtime(2);
+                if (!HighLogic.LoadedSceneIsFlight)
+                    foreach (var d in Object.FindObjectsOfType<PopupDialog>())
+                    {
+                        var opts = d?.dialogToDisplay?.Options?.OfType<DialogGUIButton>().Select(o => o.OptionText).ToArray() ?? new string[0];
+                        Trace("VAB popup '" + d?.dialogToDisplay?.name + "': [" + string.Join(", ", opts) + "]");
+                        var label = opts.FirstOrDefault(o => o != null && o.IndexOf("launch", StringComparison.OrdinalIgnoreCase) >= 0);
+                        Vector2? at = label != null ? EditorTest.PopupButtonAt(d, label) : null;
+                        if (at != null) { yield return EditorTest.OsClick(at.Value.x, at.Value.y); break; }
+                    }
                 yield return Until(() => HighLogic.LoadedSceneIsFlight && FlightGlobals.ready && FlightGlobals.ActiveVessel != null && !FlightGlobals.ActiveVessel.packed, 120, "launch from the VAB");
                 yield return new WaitForSecondsRealtime(3);
                 var v = FlightGlobals.ActiveVessel;
